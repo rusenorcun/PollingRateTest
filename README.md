@@ -120,6 +120,7 @@ Every run creates a new date- and time-stamped exe in `output\`, for example `Po
 | `src/security.c` | Güvenli DLL yükleme | Secure DLL loading |
 | `src/app.rc` | Exe ikonu ve sürüm bilgisi | Exe icon and version information |
 | `src/app.ico` | Uygulama ikonu | App icon |
+| `docs/llms.txt` | Yapay zeka araçları için proje özeti | Project summary for AI tools ([llms.txt](https://llmstxt.org)) |
 | `tools/make-icon.ps1` | `app.ico` dosyasını yeniden üretir | Regenerates `app.ico` |
 | `build.bat` | MSVC derleme betiği | MSVC build script |
 

@@ -9,7 +9,7 @@
 *.ilk
 *.exp
 *.lib
-
+*.bat
 # Editor / IDE
 .vs/
 .vscode/

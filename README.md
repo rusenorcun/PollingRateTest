@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="96" alt="Polling Rate Test icon"></p>
+
 # Polling Rate Test
 
 **🇹🇷 [Türkçe](#türkçe) · 🇬🇧 [English](#english)**
@@ -116,6 +118,9 @@ Every run creates a new date- and time-stamped exe in `output\`, for example `Po
 | `src/stats.c` | Fare hız istatistikleri ve klavye aralık tahmini | Mouse rate statistics and keyboard interval estimation |
 | `src/ui.c` | GDI ile tüm çizim: istatistikler, grafik, histogram, tablo | All GDI rendering: stats, graph, histogram, table |
 | `src/security.c` | Güvenli DLL yükleme | Secure DLL loading |
+| `src/app.rc` | Exe ikonu ve sürüm bilgisi | Exe icon and version information |
+| `src/app.ico` | Uygulama ikonu | App icon |
+| `tools/make-icon.ps1` | `app.ico` dosyasını yeniden üretir | Regenerates `app.ico` |
 | `build.bat` | MSVC derleme betiği | MSVC build script |
 
 ## Lisans / License

@@ -55,54 +55,9 @@ static void ResetStats(void) {
     LeaveCriticalSection(&g_cs);
 }
 
-static HICON MakeIcon(int size) {
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = size;
-    bi.bmiHeader.biHeight = -size;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    void *bits = NULL;
-    HDC sdc = GetDC(NULL);
-    HBITMAP color = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    HDC dc = CreateCompatibleDC(sdc);
-    HGDIOBJ ob = SelectObject(dc, color);
-    RECT r = {0, 0, size, size};
-    FillRect(dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
-    int pw = size >= 32 ? 2 : 1;
-    HPEN pen = CreatePen(PS_SOLID, pw, C_TEXT);
-    HGDIOBJ op = SelectObject(dc, pen);
-    SelectObject(dc, GetStockObject(NULL_BRUSH));
-    int mx = size / 2;
-    RoundRect(dc, size * 9 / 32, size * 3 / 32, size * 23 / 32, size * 29 / 32, size * 13 / 32, size * 13 / 32);
-    MoveToEx(dc, size * 9 / 32, size * 13 / 32, NULL);
-    LineTo(dc, size * 23 / 32, size * 13 / 32);
-    MoveToEx(dc, mx, size * 3 / 32, NULL);
-    LineTo(dc, mx, size * 13 / 32);
-    SelectObject(dc, op);
-    DeleteObject(pen);
-    SelectObject(dc, ob);
-    /* alfa kanalini opak yap */
-    DWORD *px = (DWORD *)bits;
-    for (int i = 0; i < size * size; i++) px[i] |= 0xFF000000;
-    HBITMAP mask = CreateBitmap(size, size, 1, 1, NULL);
-    HDC mdc = CreateCompatibleDC(sdc);
-    HGDIOBJ om = SelectObject(mdc, mask);
-    PatBlt(mdc, 0, 0, size, size, BLACKNESS);
-    SelectObject(mdc, om);
-    DeleteDC(mdc);
-    ICONINFO ii;
-    memset(&ii, 0, sizeof ii);
-    ii.fIcon = TRUE;
-    ii.hbmColor = color;
-    ii.hbmMask = mask;
-    HICON ic = CreateIconIndirect(&ii);
-    DeleteObject(color);
-    DeleteObject(mask);
-    DeleteDC(dc);
-    ReleaseDC(NULL, sdc);
-    return ic;
+/* Ikon exe icindeki kaynaktan (src\app.rc, ID 1) DPI'a uygun boyutta yuklenir. */
+static HICON LoadAppIcon(int cx, int cy) {
+    return (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR);
 }
 
 static void DarkTitleBar(HWND h) {
@@ -244,8 +199,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show) {
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = L"PRT_Main";
-    wc.hIcon = MakeIcon(32);
-    wc.hIconSm = MakeIcon(16);
+    wc.hIcon = LoadAppIcon(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));
+    wc.hIconSm = LoadAppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
     RegisterClassExW(&wc);
 
     int ww = S(1160), wh = S(820);

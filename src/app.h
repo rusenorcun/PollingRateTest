@@ -22,6 +22,8 @@
 #include <wchar.h>
 #include <math.h>
 
+#include "lang.h"
+
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "kernel32.lib")

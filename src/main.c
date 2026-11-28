@@ -166,6 +166,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show) {
     (void)prev;
     (void)cmd;
     g_inst = hi;
+    InitLang(); /* giris is parcacigi cihaz adlarini olusturmadan once */
     SecureDllSearch();
     HeapSetInformation(NULL, HeapEnableTerminationOnCorruption, NULL, 0);
 

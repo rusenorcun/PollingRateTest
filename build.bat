@@ -18,7 +18,7 @@ for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss
 set "OUT=output\PollingRateTest_%STAMP%.exe"
 
 rem ---- kaynak moduller / source modules ----
-set "SOURCES=src\main.c src\security.c src\devinfo.c src\input.c src\stats.c src\ui.c"
+set "SOURCES=src\main.c src\security.c src\devinfo.c src\input.c src\stats.c src\ui.c src\lang.c"
 
 if not exist obj mkdir obj
 if not exist output mkdir output

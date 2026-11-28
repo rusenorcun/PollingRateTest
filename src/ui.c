@@ -57,7 +57,7 @@ static void FmtInt(WCHAR *out, int n, long long v) {
     for (int i = 0; i < len && o < n - 1; i++) {
         out[o++] = tmp[i];
         int rem = len - i - 1;
-        if (rem > 0 && rem % 3 == 0 && o < n - 1) out[o++] = L'.';
+        if (rem > 0 && rem % 3 == 0 && o < n - 1) out[o++] = Tr(STR_THOUSANDS_SEP)[0];
     }
     out[o] = 0;
 }
@@ -81,7 +81,7 @@ static void Button(HDC dc, RECT *rc, int x, int y, const WCHAR *label, int activ
 }
 
 static void DisplayName(const Dev *d, WCHAR *out, int n) {
-    if (ContainsI(d->name, d->mfg) || ContainsI(d->mfg, L"Bilinmeyen") || ContainsI(d->mfg, L"(OEM)") || d->h == NULL)
+    if (ContainsI(d->name, d->mfg) || ContainsI(d->mfg, Tr(STR_D_UNKNOWN_MFG)) || ContainsI(d->mfg, L"(OEM)") || d->h == NULL)
         wcsncpy_s(out, n, d->name, _TRUNCATE);
     else {
         /* "Razer Inc." icin ilk kelime yeterli olabilir; tumunu kullan */
@@ -132,7 +132,7 @@ static void DrawKbHistogram(HDC dc, const Dev *d, const KbStats *ks, int x0, int
         Txt(dc, fSmall, C_DIM, xx + S(4), gy + S(4), S(80), S(18), g[i].lbl, DT_LEFT | DT_SINGLELINE | DT_NOCLIP, 0);
     }
     if (maxc == 0) {
-        Txt(dc, fMid, C_FAINT, px, gy, pw, ph, L"Veri bekleniyor — avucunuzu harf tuşlarına bastırıp kaldırın",
+        Txt(dc, fMid, C_FAINT, px, gy, pw, ph, Tr(STR_G_WAIT_KB),
             DT_CENTER | DT_VCENTER | DT_SINGLELINE, 0);
         return;
     }
@@ -150,7 +150,7 @@ static void DrawKbHistogram(HDC dc, const Dev *d, const KbStats *ks, int x0, int
         int xx = px + (int)(ks->tmin / KB_HIST_US * (pw - 1));
         if (xx < px + pw) {
             Fill(dc, xx, gy, S(2), ph, C_DIM);
-            swprintf_s(t, 64, L"en kısa %.0f µs", ks->tmin);
+            swprintf_s(t, 64, Tr(STR_G_SHORTEST_FMT), ks->tmin);
             Txt(dc, fSmall, C_TEXT, xx + S(6), gy + S(24), S(140), S(18), t, DT_LEFT | DT_SINGLELINE | DT_NOCLIP, 0);
         }
     }
@@ -217,7 +217,7 @@ void Paint(HDC dc, int W, int H) {
         int bestScore = -1;
         for (int i = 0; i < g_nsnap; i++) {
             Dev *d = &g_snap[i];
-            if (d->type != wantType || !d->h || d->removed || wcscmp(d->conn, L"Uzak masaüstü") == 0) continue;
+            if (d->type != wantType || !d->h || d->removed || wcscmp(d->conn, Tr(STR_D_CONN_RDP)) == 0) continue;
             int score = 0;
             if (isKb) {
                 int sharedWithMouse = 0;
@@ -253,21 +253,21 @@ void Paint(HDC dc, int W, int H) {
     Txt(dc, fTitle, C_DIM, x0, y, cw, S(30), L"POLLING RATE TEST", DT_LEFT | DT_VCENTER | DT_SINGLELINE, S(2));
     {
         int tx = x0 + S(190);
-        tx = TabButton(dc, &g_rcTab[0], tx, y, L"FARE", !isKb) + S(6);
-        TabButton(dc, &g_rcTab[1], tx, y, L"KLAVYE", isKb);
+        tx = TabButton(dc, &g_rcTab[0], tx, y, Tr(STR_TAB_MOUSE), !isKb) + S(6);
+        TabButton(dc, &g_rcTab[1], tx, y, Tr(STR_TAB_KB), isKb);
     }
     int bx = x0 + cw;
-    Button(dc, &g_rcReset, bx, y, isKb ? L"SIFIRLA" : L"SIFIRLA  (R)", 0);
+    Button(dc, &g_rcReset, bx, y, isKb ? Tr(STR_BTN_RESET) : Tr(STR_BTN_RESET_KEY), 0);
     bx = g_rcReset.left - S(10);
-    Button(dc, &g_rcPause, bx, y, g_paused ? (isKb ? L"DEVAM" : L"DEVAM  (BOŞLUK)") : (isKb ? L"DURAKLAT" : L"DURAKLAT  (BOŞLUK)"), g_paused);
+    Button(dc, &g_rcPause, bx, y, g_paused ? (isKb ? Tr(STR_BTN_RESUME) : Tr(STR_BTN_RESUME_KEY)) : (isKb ? Tr(STR_BTN_PAUSE) : Tr(STR_BTN_PAUSE_KEY)), g_paused);
     bx = g_rcPause.left - S(10);
-    if (g_locked) Button(dc, &g_rcAuto, bx, y, L"OTOMATİK SEÇİM", 0);
+    if (g_locked) Button(dc, &g_rcAuto, bx, y, Tr(STR_BTN_AUTO), 0);
     else SetRectEmpty(&g_rcAuto);
     y += S(44);
 
     /* ---- cihaz ---- */
     Txt(dc, fLabel, C_DIM, x0, y, cw, S(16),
-        isKb ? (g_locked ? L"SEÇİLİ KLAVYE (KİLİTLİ)" : L"ALGILANAN KLAVYE") : (g_locked ? L"SEÇİLİ FARE (KİLİTLİ)" : L"ALGILANAN FARE"),
+        isKb ? (g_locked ? Tr(STR_LBL_KB_LOCKED) : Tr(STR_LBL_KB_DETECTED)) : (g_locked ? Tr(STR_LBL_MOUSE_LOCKED) : Tr(STR_LBL_MOUSE_DETECTED)),
         DT_LEFT | DT_SINGLELINE, S(1));
     y += S(18);
     if (sd) {
@@ -276,18 +276,18 @@ void Paint(HDC dc, int W, int H) {
         y += S(38);
         WCHAR ids[64];
         if (sd->hasIds) swprintf_s(ids, 64, L"VID %04X   PID %04X", sd->vid, sd->pid);
-        else wcscpy_s(ids, 64, L"VID / PID yok");
+        else wcscpy_s(ids, 64, Tr(STR_NO_IDS));
         WCHAR btn[48];
-        if (isKb) wcscpy_s(btn, 48, L"tuş kodları kaydedilmez");
-        else if (sd->buttons > 0) swprintf_s(btn, 48, L"%d tuş", sd->buttons);
-        else wcscpy_s(btn, 48, L"tuş sayısı ?");
-        swprintf_s(b, 512, L"Üretici: %s     ·     %s     ·     Bağlantı: %s     ·     %s%s", sd->mfg, ids, sd->conn, btn,
-                   sd->removed ? L"     ·     BAĞLANTI KESİLDİ" : L"");
+        if (isKb) wcscpy_s(btn, 48, Tr(STR_KEYS_NOT_LOGGED));
+        else if (sd->buttons > 0) swprintf_s(btn, 48, Tr(STR_BUTTONS_FMT), sd->buttons);
+        else wcscpy_s(btn, 48, Tr(STR_BUTTONS_UNKNOWN));
+        swprintf_s(b, 512, Tr(STR_DEVLINE_FMT), sd->mfg, ids, sd->conn, btn,
+                   sd->removed ? Tr(STR_DISCONNECTED) : L"");
         Txt(dc, fSmall, C_DIM, x0, y, cw, S(20), b, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
     } else {
-        Txt(dc, fName, C_TEXT, x0, y, cw, S(38), isKb ? L"Klavye bulunamadı" : L"Fare bulunamadı", DT_LEFT | DT_SINGLELINE, 0);
+        Txt(dc, fName, C_TEXT, x0, y, cw, S(38), isKb ? Tr(STR_NO_KB) : Tr(STR_NO_MOUSE), DT_LEFT | DT_SINGLELINE, 0);
         y += S(38);
-        Txt(dc, fSmall, C_DIM, x0, y, cw, S(20), isKb ? L"Bir klavye bağlayın ve tuşlara basın." : L"Bir fare bağlayın ve hareket ettirin.",
+        Txt(dc, fSmall, C_DIM, x0, y, cw, S(20), isKb ? Tr(STR_HINT_KB) : Tr(STR_HINT_MOUSE),
             DT_LEFT | DT_SINGLELINE, 0);
     }
     y += S(34);
@@ -297,44 +297,44 @@ void Paint(HDC dc, int W, int H) {
     int sy = y + S(16), sh = S(92);
     const int NC = 6;
     int cellW = cw / NC;
-    const WCHAR *labels[6] = {L"ANLIK", L"ORTALAMA", L"EN YÜKSEK", L"KARARLILIK", L"TESPİT EDİLEN MOD", L"RAPOR ARALIĞI"};
+    const WCHAR *labels[6] = {Tr(STR_M_CURRENT), Tr(STR_M_AVERAGE), Tr(STR_M_PEAK), Tr(STR_M_STABILITY), Tr(STR_M_MODE), Tr(STR_M_INTERVAL)};
     WCHAR vals[6][32], subs[6][48];
     if (active) swprintf_s(vals[0], 32, L"%.0f", sd->lastRate); else wcscpy_s(vals[0], 32, L"—");
-    wcscpy_s(subs[0], 48, L"Hz  ·  son 100 ms");
+    wcscpy_s(subs[0], 48, Tr(STR_SUB_LAST100));
     if (st.avg > 0) swprintf_s(vals[1], 32, L"%.0f", st.avg); else wcscpy_s(vals[1], 32, L"—");
-    wcscpy_s(subs[1], 48, L"Hz  ·  hareket halinde");
+    wcscpy_s(subs[1], 48, Tr(STR_SUB_MOVING));
     if (st.peak > 0) swprintf_s(vals[2], 32, L"%.0f", st.peak); else wcscpy_s(vals[2], 32, L"—");
-    wcscpy_s(subs[2], 48, L"Hz  ·  100 ms pencere");
-    if (st.nSus >= 3 && st.avg > 0) swprintf_s(vals[3], 32, L"%%%d", st.stability); else wcscpy_s(vals[3], 32, L"—");
-    wcscpy_s(subs[3], 48, L"hedefin ±%10 içinde");
+    wcscpy_s(subs[2], 48, Tr(STR_SUB_WINDOW));
+    if (st.nSus >= 3 && st.avg > 0) swprintf_s(vals[3], 32, Tr(STR_STAB_FMT), st.stability); else wcscpy_s(vals[3], 32, L"—");
+    wcscpy_s(subs[3], 48, Tr(STR_SUB_STAB));
     if (st.nominal) swprintf_s(vals[4], 32, L"%d", st.nominal);
     else if (st.nonStandard) swprintf_s(vals[4], 32, L"≈%.0f", st.nominalRaw);
     else wcscpy_s(vals[4], 32, L"—");
-    wcscpy_s(subs[4], 48, st.nonStandard ? L"Hz  ·  standart dışı" : L"Hz");
+    wcscpy_s(subs[4], 48, st.nonStandard ? Tr(STR_SUB_NONSTD) : L"Hz");
     if (st.avg > 0) {
         double us = 1e6 / st.avg;
-        if (us >= 1000) swprintf_s(vals[5], 32, L"%.2f", us / 1000.0), wcscpy_s(subs[5], 48, L"ms  ·  raporlar arası");
-        else swprintf_s(vals[5], 32, L"%.0f", us), wcscpy_s(subs[5], 48, L"µs  ·  raporlar arası");
+        if (us >= 1000) swprintf_s(vals[5], 32, L"%.2f", us / 1000.0), wcscpy_s(subs[5], 48, Tr(STR_SUB_MS_BETWEEN));
+        else swprintf_s(vals[5], 32, L"%.0f", us), wcscpy_s(subs[5], 48, Tr(STR_SUB_US_BETWEEN));
     } else {
         wcscpy_s(vals[5], 32, L"—");
-        wcscpy_s(subs[5], 48, L"raporlar arası süre");
+        wcscpy_s(subs[5], 48, Tr(STR_SUB_INTERVAL));
     }
-    static const WCHAR *kbLabels[6] = {L"TUŞ OLAYI", L"KISA ARALIK", L"EN KISA ARALIK", L"AYNI RAPORDA", L"TAHMİNİ MOD", L"GÜVEN"};
+    const WCHAR *kbLabels[6] = {Tr(STR_K_EVENTS), Tr(STR_K_SHORT), Tr(STR_K_SHORTEST), Tr(STR_K_SAME), Tr(STR_K_MODE), Tr(STR_K_CONF)};
     if (isKb) {
         for (int i = 0; i < 6; i++) labels[i] = kbLabels[i];
         FmtInt(vals[0], 32, ks.events);
-        wcscpy_s(subs[0], 48, L"basma + bırakma");
+        wcscpy_s(subs[0], 48, Tr(STR_SUB_PRESS_RELEASE));
         FmtInt(vals[1], 32, ks.nShort);
-        wcscpy_s(subs[1], 48, L"< 2 ms örnek  ·  150+ ideal");
+        wcscpy_s(subs[1], 48, Tr(STR_SUB_SHORT));
         if (ks.mode) swprintf_s(vals[2], 32, L"%.0f", ks.tmin); else wcscpy_s(vals[2], 32, L"—");
-        wcscpy_s(subs[2], 48, L"µs  ·  raporlar arası");
+        wcscpy_s(subs[2], 48, Tr(STR_SUB_US_BETWEEN));
         FmtInt(vals[3], 32, ks.same);
-        wcscpy_s(subs[3], 48, L"eşzamanlı tuş olayı");
+        wcscpy_s(subs[3], 48, Tr(STR_SUB_SAME));
         if (ks.mode) swprintf_s(vals[4], 32, L"%d", ks.mode); else wcscpy_s(vals[4], 32, L"—");
-        wcscpy_s(subs[4], 48, ks.mode && ks.conf < 2 ? L"Hz  ·  en az" : L"Hz");
-        static const WCHAR *cf[3] = {L"Düşük", L"Orta", L"Yüksek"};
+        wcscpy_s(subs[4], 48, ks.mode && ks.conf < 2 ? Tr(STR_SUB_ATLEAST) : L"Hz");
+        const WCHAR *cf[3] = {Tr(STR_CONF_LOW), Tr(STR_CONF_MID), Tr(STR_CONF_HIGH)};
         wcscpy_s(vals[5], 32, ks.mode ? cf[ks.conf] : L"—");
-        wcscpy_s(subs[5], 48, L"örnek sayısına göre");
+        wcscpy_s(subs[5], 48, Tr(STR_SUB_CONF));
     }
     for (int i = 0; i < NC; i++) {
         int cx = x0 + i * cellW;
@@ -353,26 +353,26 @@ void Paint(HDC dc, int W, int H) {
     int ok = 0;
     if (isKb) {
         if (!sd || !ks.mode)
-            wcscpy_s(b, 512, L"Avucunuzu harf tuşlarının üzerine düz bastırıp kaldırın; 10–20 kez tekrarlayın. Tuş kodları kaydedilmez.");
+            wcscpy_s(b, 512, Tr(STR_V_KB_HINT));
         else if (ks.mode == 8000 && ks.conf == 2) {
             ok = 1;
-            swprintf_s(b, 512, L"✓   KLAVYE 8000 Hz   —   %.0f µs aralıklı raporlar görüldü (8000 Hz'de rapor aralığı 125 µs).", ks.tmin);
+            swprintf_s(b, 512, Tr(STR_V_KB_8K_FMT), ks.tmin);
         } else if (ks.conf == 2)
-            swprintf_s(b, 512, L"Klavye büyük olasılıkla %d Hz'de çalışıyor (en kısa aralık %.0f µs, %d örnek).", ks.mode, ks.tmin, ks.nShort);
+            swprintf_s(b, 512, Tr(STR_V_KB_LIKELY_FMT), ks.mode, ks.tmin, ks.nShort);
         else
-            swprintf_s(b, 512, L"Şu ana kadar en az %d Hz görüldü — kesin sonuç için avuçla basmaya devam edin (%d / 150 örnek).", ks.mode, ks.nShort);
+            swprintf_s(b, 512, Tr(STR_V_KB_ATLEAST_FMT), ks.mode, ks.nShort);
     } else if (!sd || st.nSus < 10) {
-        wcscpy_s(b, 512, L"Ölçüm için fareyi masada hızlı ve sürekli daireler çizerek hareket ettirin (en az 2–3 saniye).");
+        wcscpy_s(b, 512, Tr(STR_V_MOUSE_HINT));
     } else if (st.nominal == 8000 && st.stability >= 60) {
         ok = 1;
-        swprintf_s(b, 512, L"✓   8000 Hz ÇALIŞIYOR   —   fareniz saniyede ~%.0f rapor gönderiyor (kararlılık %%%d).", st.avg, st.stability);
+        swprintf_s(b, 512, Tr(STR_V_8K_OK_FMT), st.avg, st.stability);
     } else if (st.nominal == 8000) {
         ok = 1;
-        swprintf_s(b, 512, L"✓   8000 Hz MODU AKTİF   —   tepe %.0f Hz. Tam 8000'e yaklaşmak için daha hızlı hareket ettirin (kararlılık %%%d).", st.peak, st.stability);
+        swprintf_s(b, 512, Tr(STR_V_8K_ACTIVE_FMT), st.peak, st.stability);
     } else if (st.nominal) {
-        swprintf_s(b, 512, L"Şu ana kadarki en yüksek seviye: %d Hz modu — 8000 Hz'e ulaşmadı. Daha hızlı hareket ettirin; değişmezse fare yazılımından 8000 Hz seçin.", st.nominal);
+        swprintf_s(b, 512, Tr(STR_V_LOWER_FMT), st.nominal);
     } else {
-        swprintf_s(b, 512, L"Ölçülen hız ≈ %.0f Hz, 8000 Hz'in üzerinde — olağan dışı. Sıfırlayıp (R) tekrar deneyin.", st.nominalRaw);
+        swprintf_s(b, 512, Tr(STR_V_ABOVE_FMT), st.nominalRaw);
     }
     if (ok) {
         Fill(dc, x0, y, cw, vh, C_TEXT);
@@ -393,11 +393,10 @@ void Paint(HDC dc, int W, int H) {
     if (gh < S(120)) gh = S(120);
 
     /* ---- grafik ---- */
-    Txt(dc, fLabel, C_DIM, x0, gy, cw, S(16), isKb ? L"TUŞ OLAYLARI ARASI SÜRE  ·  0–2 ms" : L"RAPOR HIZI  ·  SON 15 SANİYE",
+    Txt(dc, fLabel, C_DIM, x0, gy, cw, S(16), isKb ? Tr(STR_G_KB_TITLE) : Tr(STR_G_MOUSE_TITLE),
         DT_LEFT | DT_SINGLELINE, S(1));
     Txt(dc, fSmall, C_DIM, x0, gy - S(2), cw, S(18),
-        isKb ? L"Çubuklar polling aralığının katlarında toplanır  ·  en soldaki küme = rapor aralığı"
-             : L"━  ölçülen Hz        ┄  tespit edilen mod",
+        isKb ? Tr(STR_G_KB_LEGEND) : Tr(STR_G_MOUSE_LEGEND),
         DT_RIGHT | DT_SINGLELINE, 0);
     gy += S(22);
     gh -= S(22);
@@ -437,7 +436,7 @@ void Paint(HDC dc, int W, int H) {
         int xx = px + pw - (int)((double)s * 10 / (GRAPH_N - 1) * pw);
         if (xx <= px) xx = px;
         Fill(dc, xx, gy, 1, ph, C_GRID);
-        swprintf_s(b2, 256, s == 0 ? L"şimdi" : L"-%d sn", s);
+        swprintf_s(b2, 256, s == 0 ? Tr(STR_G_NOW) : Tr(STR_G_SEC_FMT), s);
         Txt(dc, fSmall, C_FAINT, xx - S(40), gy + ph + S(4), S(80), S(18), b2, DT_CENTER | DT_SINGLELINE, 0);
     }
 
@@ -466,7 +465,7 @@ void Paint(HDC dc, int W, int H) {
         SelectObject(dc, op);
         DeleteObject(pen);
     } else {
-        Txt(dc, fMid, C_FAINT, px, gy, pw, ph, L"Veri bekleniyor — fareyi hareket ettirin", DT_CENTER | DT_VCENTER | DT_SINGLELINE, 0);
+        Txt(dc, fMid, C_FAINT, px, gy, pw, ph, Tr(STR_G_WAIT_MOUSE), DT_CENTER | DT_VCENTER | DT_SINGLELINE, 0);
     }
     if (st.nominal) {
         int yy = gy + ph - 1 - (int)(st.nominal / ymax * (ph - 2));
@@ -481,12 +480,12 @@ void Paint(HDC dc, int W, int H) {
     int ty = gy + ph + S(30);
     int colName = x0, colId = x0 + (int)(cw * 0.48), colConn = x0 + (int)(cw * 0.60), colHz = x0 + (int)(cw * 0.72),
         colTot = x0 + (int)(cw * 0.80);
-    swprintf_s(b2, 256, L"%s  (%d)", isKb ? L"TESPİT EDİLEN KLAVYELER" : L"TESPİT EDİLEN FARELER", nType);
+    swprintf_s(b2, 256, L"%s  (%d)", isKb ? Tr(STR_T_KBS) : Tr(STR_T_MICE), nType);
     Txt(dc, fLabel, C_DIM, colName + S(14), ty, colId - colName - S(24), S(18), b2, DT_LEFT | DT_SINGLELINE, S(1));
     Txt(dc, fLabel, C_DIM, colId, ty, S(120), S(18), L"VID:PID", DT_LEFT | DT_SINGLELINE, S(1));
-    Txt(dc, fLabel, C_DIM, colConn, ty, S(120), S(18), L"BAĞLANTI", DT_LEFT | DT_SINGLELINE, S(1));
-    Txt(dc, fLabel, C_DIM, colHz, ty, S(100), S(18), isKb ? L"TAHMİN" : L"ANLIK Hz", DT_LEFT | DT_SINGLELINE, S(1));
-    Txt(dc, fLabel, C_DIM, colTot, ty, x0 + cw - colTot, S(18), isKb ? L"TOPLAM OLAY" : L"TOPLAM RAPOR",
+    Txt(dc, fLabel, C_DIM, colConn, ty, S(120), S(18), Tr(STR_T_CONN), DT_LEFT | DT_SINGLELINE, S(1));
+    Txt(dc, fLabel, C_DIM, colHz, ty, S(100), S(18), isKb ? Tr(STR_T_ESTIMATE) : Tr(STR_T_NOW_HZ), DT_LEFT | DT_SINGLELINE, S(1));
+    Txt(dc, fLabel, C_DIM, colTot, ty, x0 + cw - colTot, S(18), isKb ? Tr(STR_T_TOTAL_EVENTS) : Tr(STR_T_TOTAL_REPORTS),
         DT_RIGHT | DT_SINGLELINE | DT_NOCLIP, 0);
     ty += S(22);
     Fill(dc, x0, ty, cw, 1, C_LINE);
@@ -506,7 +505,7 @@ void Paint(HDC dc, int W, int H) {
         }
     g_nrows = 0;
     if (nType == 0) {
-        Txt(dc, fTable, C_FAINT, colName + S(14), ty + S(2), cw, rowH, isKb ? L"Henüz klavye tespit edilmedi." : L"Henüz fare tespit edilmedi.",
+        Txt(dc, fTable, C_FAINT, colName + S(14), ty + S(2), cw, rowH, isKb ? Tr(STR_T_NONE_KB) : Tr(STR_T_NONE_MOUSE),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE, 0);
     }
     for (int r = 0; r < nShow && r < no; r++) {
@@ -519,7 +518,7 @@ void Paint(HDC dc, int W, int H) {
         if (d->removed) tc = C_FAINT;
         if (isSel) Fill(dc, x0, ry + S(5), S(3), rowH - S(10), C_TEXT);
         DisplayName(d, b, 256);
-        if (d->removed) wcscat_s(b, 512, L"  (çıkarıldı)");
+        if (d->removed) wcscat_s(b, 512, Tr(STR_T_REMOVED));
         Txt(dc, isSel ? fTableB : fTable, tc, colName + S(14), ry, colId - colName - S(24), rowH, b, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
         if (d->hasIds) swprintf_s(b2, 256, L"%04X:%04X", d->vid, d->pid); else wcscpy_s(b2, 256, L"—");
         Txt(dc, fTable, tc, colId, ry, colConn - colId, rowH, b2, DT_LEFT | DT_VCENTER | DT_SINGLELINE, 0);
@@ -542,12 +541,11 @@ void Paint(HDC dc, int W, int H) {
     int fy = H - footerH;
     Fill(dc, 0, fy - S(6), W, 1, C_GRID);
     const WCHAR *bgWarn = (GetForegroundWindow() != g_hwnd)
-        ? (isKb ? L"Pencere arka planda — klavye ölçümü DURDU (arka planda tuş dinlenmez). Devam için pencereye tıklayın.     "
-                : L"UYARI: Pencere arka planda — Windows arka plandaki uygulamaların fare girişini kısıtlayabilir, test için pencereye tıklayın.     ")
+        ? (isKb ? Tr(STR_F_BG_KB) : Tr(STR_F_BG_MOUSE))
         : L"";
     if (isKb)
-        swprintf_s(b, 512, L"%sTuş kodları kaydedilmez, yalnızca zaman ölçülür  ·  Klavye sadece bu sekme açıkken ve pencere öndeyken dinlenir  ·  Bu sekmede kısayollar kapalı", bgWarn);
+        swprintf_s(b, 512, Tr(STR_F_KB_FMT), bgWarn);
     else
-        swprintf_s(b, 512, L"%sSatıra tıklayarak cihazı kilitleyin  ·  Boşluk: duraklat  ·  R: sıfırla  ·  İstatistikler son 60 sn", bgWarn);
+        swprintf_s(b, 512, Tr(STR_F_MOUSE_FMT), bgWarn);
     Txt(dc, fSmall, bgWarn[0] ? C_TEXT : C_FAINT, x0, fy, cw, footerH - S(6), b, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
 }

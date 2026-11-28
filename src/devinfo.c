@@ -156,9 +156,9 @@ void QueryDevInfo(Dev *d) {
     wcscpy_s(d->conn, 32, L"—");
     d->buttons = 0;
     if (d->h == NULL) {
-        wcscpy_s(d->name, 160, L"Sanal / yazılımsal giriş");
+        wcscpy_s(d->name, 160, Tr(STR_D_VIRTUAL_NAME));
         wcscpy_s(d->mfg, 128, L"Windows (SendInput)");
-        wcscpy_s(d->conn, 32, L"Sanal");
+        wcscpy_s(d->conn, 32, Tr(STR_D_CONN_VIRTUAL));
         return;
     }
     UINT sz = 600;
@@ -208,23 +208,23 @@ void QueryDevInfo(Dev *d) {
     /* uretici */
     const WCHAR *vn = d->hasIds ? VendorName(d->vid) : NULL;
     if (!d->mfg[0] && vn) wcsncpy_s(d->mfg, 128, vn, _TRUNCATE);
-    if (!d->mfg[0]) wcscpy_s(d->mfg, 128, L"Bilinmeyen üretici");
+    if (!d->mfg[0]) wcscpy_s(d->mfg, 128, Tr(STR_D_UNKNOWN_MFG));
 
     /* baglanti */
     if (FindI(d->path, L"{00001812-") || FindI(d->path, L"BTHLE")) wcscpy_s(d->conn, 32, L"Bluetooth LE");
     else if (FindI(d->path, L"{00001124-") || FindI(d->path, L"BTHENUM")) wcscpy_s(d->conn, 32, L"Bluetooth");
-    else if (FindI(d->path, L"RDP_") || FindI(d->path, L"TERMINPUT")) wcscpy_s(d->conn, 32, L"Uzak masaüstü");
+    else if (FindI(d->path, L"RDP_") || FindI(d->path, L"TERMINPUT")) wcscpy_s(d->conn, 32, Tr(STR_D_CONN_RDP));
     else if (FindI(d->path, L"HID#VID_")) wcscpy_s(d->conn, 32, L"USB");
-    else if (FindI(d->path, L"ACPI") || FindI(d->path, L"PNP0F")) wcscpy_s(d->conn, 32, L"PS/2 / dahili");
+    else if (FindI(d->path, L"ACPI") || FindI(d->path, L"PNP0F")) wcscpy_s(d->conn, 32, Tr(STR_D_CONN_PS2));
     else if (FindI(d->path, L"HID#")) wcscpy_s(d->conn, 32, L"HID");
-    else wcscpy_s(d->conn, 32, L"Diğer");
+    else wcscpy_s(d->conn, 32, Tr(STR_D_CONN_OTHER));
 
     if (!d->name[0]) {
-        const WCHAR *kind = d->type == RIM_TYPEKEYBOARD ? L"klavye" : L"fare";
-        if (FindI(d->path, L"RDP_") || FindI(d->path, L"TERMINPUT")) swprintf_s(d->name, 160, L"Uzak masaüstü %s", kind);
+        const WCHAR *kind = d->type == RIM_TYPEKEYBOARD ? Tr(STR_D_KIND_KB) : Tr(STR_D_KIND_MOUSE);
+        if (FindI(d->path, L"RDP_") || FindI(d->path, L"TERMINPUT")) swprintf_s(d->name, 160, Tr(STR_D_RDP_FMT), kind);
         else if (vn) swprintf_s(d->name, 160, L"%s %s", vn, kind);
         else if (d->hasIds) swprintf_s(d->name, 160, L"HID %s %04X:%04X", kind, d->vid, d->pid);
-        else if (d->type == RIM_TYPEKEYBOARD && FindI(d->path, L"ACPI")) wcscpy_s(d->name, 160, L"Dahili / PS/2 klavye");
-        else swprintf_s(d->name, 160, L"Bilinmeyen %s", kind);
+        else if (d->type == RIM_TYPEKEYBOARD && FindI(d->path, L"ACPI")) wcscpy_s(d->name, 160, Tr(STR_D_INTERNAL_KB));
+        else swprintf_s(d->name, 160, Tr(STR_D_UNKNOWN_FMT), kind);
     }
 }

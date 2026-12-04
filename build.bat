@@ -36,6 +36,7 @@ set ERR=%ERRORLEVEL%
 if exist obj rmdir /s /q obj
 if not "%ERR%"=="0" goto :fail
 if not exist "%OUT%" goto :fail
+copy /y "%OUT%" "output\PollingRateTest.exe" >nul 2>&1
 
 echo.
 echo [TAMAM] Yeni exe olusturuldu: %~dp0%OUT%

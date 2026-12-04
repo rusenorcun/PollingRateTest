@@ -1,5 +1,5 @@
 /*
- * Polling Rate Test - Fare ve klavye rapor hizi (Hz) olcer, 8000 Hz destekli.
+ * Polling Rate Test - Fare, klavye ve kumanda rapor hizi (Hz) olcer, 8000 Hz destekli.
  * Tek exe olarak derlenen Win32 uygulamasi. Ek DLL / runtime gerektirmez (statik CRT).
  *
  * Olcum: Raw Input (WM_INPUT + GetRawInputBuffer), yuksek oncelikli ayri
@@ -12,21 +12,24 @@
  * main.c: giris noktasi, pencere ve mesaj dongusu / entry point, window, message loop
  */
 #include "app.h"
+#include <dbt.h>
 
 /* ---------- paylasilan durum / shared state ---------- */
 Dev g_dev[MAXDEV];
+KbBuf g_kbBuf[MAXDEV];
 int g_ndev = 0;
 CRITICAL_SECTION g_cs;
 volatile LONG g_paused = 0;
 volatile LONG g_kbActive = 0;   /* klavye sekmesi acik mi */
-int g_tab = 0;                  /* 0 = fare, 1 = klavye */
-int g_selT[2] = {-1, -1}, g_lockedT[2] = {0, 0};
-RECT g_rcTab[2];
+int g_tab = 0;                  /* 0 = fare, 1 = klavye, 2 = kumanda */
+int g_selT[NTABS] = {-1, -1, -1}, g_lockedT[NTABS] = {0, 0, 0};
+RECT g_rcTab[NTABS];
 DWORD g_inputTid = 0;
 HANDLE g_inputThread = NULL;
 HINSTANCE g_inst;
 HWND g_hwnd;
 Dev g_snap[MAXDEV];
+KbBuf g_snapKb[MAXDEV];
 int g_nsnap = 0;
 int g_dpi = 96;
 RECT g_rcPause, g_rcReset, g_rcAuto;
@@ -37,6 +40,63 @@ HFONT fTitle, fName, fSmall, fLabel, fBig, fMid, fTable, fTableB, fVerdict;
 static HDC g_memDC = NULL;
 static HBITMAP g_memBmp = NULL, g_oldBmp = NULL;
 static int g_memW = 0, g_memH = 0;
+static HCURSOR g_arrowCursor = NULL;
+typedef UINT(WINAPI *PFN_TimePeriod)(UINT);
+static PFN_TimePeriod g_pTimeEndPeriod = NULL;
+int g_diagOn = 0;
+static HDEVNOTIFY g_devNotify[3];
+
+/* Fare, klavye ve HID (kumanda) arayuzlerinin takilip cikarilmasini ana pencereye bildirt.
+ * (Raw Input'un RIDEV_DEVNOTIFY'i toplu okumayla uyumsuz oldugu icin kullanilmaz; input.c) */
+static void RegisterDeviceNotifications(HWND h) {
+    static const GUID kIfaces[3] = {
+        {0x378de44c, 0x56ef, 0x11d1, {0xbc, 0x8c, 0x00, 0xa0, 0xc9, 0x14, 0x05, 0xdd}}, /* fare */
+        {0x884b96c3, 0x56ef, 0x11d1, {0xbc, 0x8c, 0x00, 0xa0, 0xc9, 0x14, 0x05, 0xdd}}, /* klavye */
+        {0x4d1e55b2, 0xf16f, 0x11cf, {0x88, 0xcb, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}}, /* HID */
+    };
+    for (int i = 0; i < 3; i++) {
+        DEV_BROADCAST_DEVICEINTERFACE_W f;
+        memset(&f, 0, sizeof f);
+        f.dbcc_size = sizeof f;
+        f.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+        f.dbcc_classguid = kIfaces[i];
+        g_devNotify[i] = RegisterDeviceNotificationW(h, &f, DEVICE_NOTIFY_WINDOW_HANDLE);
+    }
+}
+
+static void UnregisterDeviceNotifications(void) {
+    for (int i = 0; i < 3; i++)
+        if (g_devNotify[i]) { UnregisterDeviceNotification(g_devNotify[i]); g_devNotify[i] = NULL; }
+}
+
+static void BeginHighResTimer(void) {
+    HMODULE m = LoadSystemDll(L"winmm.dll");
+    if (!m) return;
+    PFN_TimePeriod pBegin = (PFN_TimePeriod)GetProcAddress(m, "timeBeginPeriod");
+    g_pTimeEndPeriod = (PFN_TimePeriod)GetProcAddress(m, "timeEndPeriod");
+    if (pBegin) pBegin(1);
+}
+
+static void EndHighResTimer(void) {
+    if (g_pTimeEndPeriod) g_pTimeEndPeriod(1);
+}
+
+/* Windows 10/11 EcoQoS guc kisitlamasini ve zamanlayici cozunurlugu yoksaymasini kapat (Win7 uyumlu). */
+static void DisableProcessThrottling(void) {
+    HMODULE k = GetModuleHandleW(L"kernel32.dll");
+    if (!k) return;
+    typedef BOOL(WINAPI *PFN_SetProcInfo)(HANDLE, int, LPVOID, DWORD);
+    PFN_SetProcInfo pSet = (PFN_SetProcInfo)GetProcAddress(k, "SetProcessInformation");
+    if (!pSet) return;
+    struct { ULONG Version; ULONG ControlMask; ULONG StateMask; } st;
+    st.Version = 1;     /* PROCESS_POWER_THROTTLING_CURRENT_VERSION */
+    st.ControlMask = 5; /* EXECUTION_SPEED (0x1) | IGNORE_TIMER_RESOLUTION (0x4) */
+    st.StateMask = 0;
+    if (!pSet(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &st, sizeof st)) {
+        st.ControlMask = 1;
+        pSet(GetCurrentProcess(), 4, &st, sizeof st);
+    }
+}
 
 /* ======================================================================
  *  Pencere
@@ -50,7 +110,7 @@ static void ResetStats(void) {
         g_dev[i].lastActive = 0;
         g_dev[i].kbEvents = g_dev[i].kbSame = 0;
         g_dev[i].ivHead = g_dev[i].ivLen = 0;
-        g_dev[i].lastQpc = 0;
+        g_dev[i].lastQpc = g_dev[i].lastReportQpc = 0;
     }
     LeaveCriticalSection(&g_cs);
 }
@@ -81,11 +141,31 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         ReleaseDC(h, dc);
         MakeFonts();
         SetTimer(h, 1, 33, NULL);
+        RegisterDeviceNotifications(h);
         return 0;
     }
+    case WM_DEVICECHANGE:
+        /* DBT_DEVICEARRIVAL / DBT_DEVICEREMOVECOMPLETE / DBT_DEVNODES_CHANGED:
+         * cihaz listesini arka plan is parcaciginda yeniden tara */
+        if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE || w == DBT_DEVNODES_CHANGED)
+            RequestDeviceRefresh();
+        break;
     case WM_TIMER:
-        InvalidateRect(h, NULL, FALSE);
+        if (!IsIconic(h) && !g_paused)
+            InvalidateRect(h, NULL, FALSE);
         return 0;
+    case WM_ACTIVATE:
+        InvalidateRect(h, NULL, FALSE);
+        break;
+    case WM_MOUSEMOVE:
+        /* 8000 Hz imlec hareketinde DefWindowProcW zincirine dusmeyi onle */
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT && g_arrowCursor) {
+            if (GetCursor() != g_arrowCursor) SetCursor(g_arrowCursor);
+            return TRUE;
+        }
+        break;
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
@@ -115,12 +195,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_LBUTTONDOWN: {
         POINT p = {(short)LOWORD(l), (short)HIWORD(l)};
-        int tabHit = PtInRect(&g_rcTab[0], p) ? 0 : PtInRect(&g_rcTab[1], p) ? 1 : -1;
+        int tabHit = -1;
+        for (int t = 0; t < NTABS; t++)
+            if (PtInRect(&g_rcTab[t], p)) { tabHit = t; break; }
         if (tabHit >= 0) {
             if (tabHit != g_tab) {
                 g_tab = tabHit;
-                /* klavye yalnizca klavye sekmesi aciksa dinlenir */
-                PostThreadMessageW(g_inputTid, WM_APP_KB, g_tab == 1, 0);
+                /* yalnizca aktif sekmenin cihaz turu dinlenir */
+                PostThreadMessageW(g_inputTid, WM_APP_TAB, g_tab, 0);
             }
         } else if (PtInRect(&g_rcPause, p)) InterlockedExchange(&g_paused, !g_paused);
         else if (PtInRect(&g_rcReset, p)) ResetStats();
@@ -146,16 +228,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == VK_SPACE) InterlockedExchange(&g_paused, !g_paused);
         else if (w == 'R') ResetStats();
         else if (w == VK_ESCAPE) g_locked = 0;
+        else if (w == 'D') g_diagOn = !g_diagOn; /* giris tanilama satiri */
         InvalidateRect(h, NULL, FALSE);
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)l;
-        mm->ptMinTrackSize.x = S(980);
+        mm->ptMinTrackSize.x = S(1060);
         mm->ptMinTrackSize.y = S(700);
         return 0;
     }
     case WM_DESTROY:
         KillTimer(h, 1);
+        UnregisterDeviceNotifications();
         PostQuitMessage(0);
         return 0;
     }
@@ -183,21 +267,28 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show) {
     PFNDPI pDpi = u ? (PFNDPI)GetProcAddress(u, "SetProcessDPIAware") : NULL;
     if (pDpi) pDpi();
 
-    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
-    InitializeCriticalSection(&g_cs);
+    /* Arayuz is parcacigi ABOVE_NORMAL kalir ki GDI/imlec mesajlari TIME_CRITICAL olan
+     * giris is parcacigi ve DWM ile yarismasin. */
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    DisableProcessThrottling();
+    BeginHighResTimer();
+    InitializeCriticalSectionAndSpinCount(&g_cs, 4000);
+    InitDevicesSync();
+    StartDevInfoWorker();
     g_inputThread = CreateThread(NULL, 0, InputThread, NULL, 0, &g_inputTid);
 
     HDC sdc = GetDC(NULL);
     g_dpi = GetDeviceCaps(sdc, LOGPIXELSY);
     ReleaseDC(NULL, sdc);
 
+    g_arrowCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     WNDCLASSEXW wc;
     memset(&wc, 0, sizeof wc);
     wc.cbSize = sizeof wc;
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hi;
-    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    wc.hCursor = g_arrowCursor;
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = L"PRT_Main";
     wc.hIcon = LoadAppIcon(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));
@@ -224,6 +315,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show) {
     if (g_inputTid) {
         PostThreadMessageW(g_inputTid, WM_QUIT, 0, 0);
         WaitForSingleObject(g_inputThread, 1000);
+        CloseHandle(g_inputThread);
     }
+    StopDevInfoWorker();
+    EndHighResTimer();
     return 0;
 }

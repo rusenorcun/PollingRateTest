@@ -62,6 +62,19 @@ static void FmtInt(WCHAR *out, int n, long long v) {
     out[o] = 0;
 }
 
+static const WCHAR *UsbSpeedName(int s) {
+    static const WCHAR *n[] = {L"USB", L"Low-Speed", L"Full-Speed", L"High-Speed", L"SuperSpeed"};
+    return (s >= 0 && s <= 4) ? n[s] : n[0];
+}
+
+/* Ondalik ayiriciyi arayuz diline cevirir: Turkce "0,25", Ingilizce "0.25". */
+static void DecSep(WCHAR *s) {
+    WCHAR c = Tr(STR_DECIMAL_SEP)[0];
+    if (c == L'.') return;
+    for (; *s; s++)
+        if (*s == L'.') *s = c;
+}
+
 static void Button(HDC dc, RECT *rc, int x, int y, const WCHAR *label, int active) {
     SelectObject(dc, fLabel);
     SetTextCharacterExtra(dc, S(1));
@@ -81,7 +94,8 @@ static void Button(HDC dc, RECT *rc, int x, int y, const WCHAR *label, int activ
 }
 
 static void DisplayName(const Dev *d, WCHAR *out, int n) {
-    if (ContainsI(d->name, d->mfg) || ContainsI(d->mfg, Tr(STR_D_UNKNOWN_MFG)) || ContainsI(d->mfg, L"(OEM)") || d->h == NULL)
+    if (ContainsI(d->name, d->mfg) || ContainsI(d->mfg, Tr(STR_D_UNKNOWN_MFG)) || ContainsI(d->mfg, L"(OEM)") || d->h == NULL ||
+        (d->type == RIM_PAD && ContainsI(d->name, Tr(STR_D_UNKNOWN_PAD))))
         wcsncpy_s(out, n, d->name, _TRUNCATE);
     else {
         /* "Razer Inc." icin ilk kelime yeterli olabilir; tumunu kullan */
@@ -91,15 +105,15 @@ static void DisplayName(const Dev *d, WCHAR *out, int n) {
 
 
 
-static void DrawKbHistogram(HDC dc, const Dev *d, const KbStats *ks, int x0, int axisW, int px, int gy, int pw, int ph) {
+static void DrawKbHistogram(HDC dc, const Dev *d, const float *iv, const KbStats *ks, int x0, int axisW, int px, int gy, int pw, int ph) {
     enum { NB = 80 };
     const double binUs = KB_HIST_US / NB;
     int bins[NB];
     memset(bins, 0, sizeof bins);
     int maxc = 0;
-    if (d)
+    if (d && iv)
         for (int i = 0; i < d->ivLen && i < KB_IV; i++) {
-            double v = d->iv[i];
+            double v = iv[i];
             if (v < 0 || v >= KB_HIST_US) continue;
             int b = (int)(v / binUs);
             if (b >= 0 && b < NB && ++bins[b] > maxc) maxc = bins[b];
@@ -110,7 +124,10 @@ static void DrawKbHistogram(HDC dc, const Dev *d, const KbStats *ks, int x0, int
         int xx = px + (int)((double)q / 8 * (pw - 1));
         Fill(dc, xx, gy, 1, ph, C_GRID);
         swprintf_s(t, 64, q == 0 ? L"0" : L"%.2f ms", q * 0.25);
-        Txt(dc, fSmall, C_FAINT, xx - S(40), gy + ph + S(4), S(80), S(18), t, DT_CENTER | DT_SINGLELINE, 0);
+        DecSep(t);
+        /* son etiket grafigin sag kenarina hizalanir, cerceveden tasmaz */
+        if (q == 8) Txt(dc, fSmall, C_FAINT, xx - S(80), gy + ph + S(4), S(80), S(18), t, DT_RIGHT | DT_SINGLELINE, 0);
+        else Txt(dc, fSmall, C_FAINT, xx - S(40), gy + ph + S(4), S(80), S(18), t, DT_CENTER | DT_SINGLELINE, 0);
     }
     /* y ekseni */
     int ymax = maxc < 4 ? 4 : maxc + maxc / 8 + 1;
@@ -125,11 +142,20 @@ static void DrawKbHistogram(HDC dc, const Dev *d, const KbStats *ks, int x0, int
     /* polling araligi kilavuzlari */
     static const struct { double us; const WCHAR *lbl; } g[] = {
         {125, L"8000 Hz"}, {250, L"4000 Hz"}, {500, L"2000 Hz"}, {1000, L"1000 Hz"}};
+    /* Etiketler dar pencerede ust uste binmesin: bir oncekinin bittigi yere
+     * yetismeyen etiket ikinci satira iner. */
+    int lastEnd[2] = {-1000000, -1000000};
+    SelectObject(dc, fSmall);
     for (int i = 0; i < 4; i++) {
         int xx = px + (int)(g[i].us / KB_HIST_US * (pw - 1));
         if (xx >= px + pw) xx = px + pw - 1;
         for (int yy = gy; yy < gy + ph; yy += S(8)) Fill(dc, xx, yy, 1, S(4), C_FAINT);
-        Txt(dc, fSmall, C_DIM, xx + S(4), gy + S(4), S(80), S(18), g[i].lbl, DT_LEFT | DT_SINGLELINE | DT_NOCLIP, 0);
+        SIZE sz;
+        GetTextExtentPoint32W(dc, g[i].lbl, (int)wcslen(g[i].lbl), &sz);
+        int lx = xx + S(4);
+        int row = (lx < lastEnd[0] + S(6)) ? 1 : 0;
+        lastEnd[row] = lx + sz.cx;
+        Txt(dc, fSmall, C_DIM, lx, gy + S(4) + row * S(18), S(80), S(18), g[i].lbl, DT_LEFT | DT_SINGLELINE | DT_NOCLIP, 0);
     }
     if (maxc == 0) {
         Txt(dc, fMid, C_FAINT, px, gy, pw, ph, Tr(STR_G_WAIT_KB),
@@ -147,11 +173,15 @@ static void DrawKbHistogram(HDC dc, const Dev *d, const KbStats *ks, int x0, int
         Fill(dc, bx, gy + ph - 1 - bh, bwi, bh, C_TEXT);
     }
     if (ks->mode) {
-        int xx = px + (int)(ks->tmin / KB_HIST_US * (pw - 1));
+        int xx = px + (int)(ks->interval / KB_HIST_US * (pw - 1));
         if (xx < px + pw) {
             Fill(dc, xx, gy, S(2), ph, C_DIM);
-            swprintf_s(t, 64, Tr(STR_G_SHORTEST_FMT), ks->tmin);
-            Txt(dc, fSmall, C_TEXT, xx + S(6), gy + S(24), S(140), S(18), t, DT_LEFT | DT_SINGLELINE | DT_NOCLIP, 0);
+            swprintf_s(t, 64, Tr(STR_G_SHORTEST_FMT), ks->interval);
+            /* kilavuz etiketlerinin iki satirinin altinda; sag kenara yakinsa cizginin soluna */
+            if (xx + S(146) > px + pw)
+                Txt(dc, fSmall, C_TEXT, xx - S(146), gy + S(44), S(140), S(18), t, DT_RIGHT | DT_SINGLELINE | DT_NOCLIP, 0);
+            else
+                Txt(dc, fSmall, C_TEXT, xx + S(6), gy + S(44), S(140), S(18), t, DT_LEFT | DT_SINGLELINE | DT_NOCLIP, 0);
         }
     }
 }
@@ -174,6 +204,32 @@ static int TabButton(HDC dc, RECT *rc, int x, int y, const WCHAR *label, int act
     return x + w;
 }
 
+/* Cihaz bu sekmede listelenir mi? Her sekmede yalnizca o turdeki gercek cihazlar:
+ *  - Fareler makro icin klavye, klavyeler de fare arayuzu acar: asil islevi (USB boot
+ *    arayuzu, devinfo.c) BASKA olan cihazin ikincil arayuzu gizlenir.
+ *  - Yazilimsal (sanal) cihazlar gizlenir: Logitech G HUB sanal klavyesi, ekran
+ *    paylasim / uzak masaustu suruculerinin fare-klavyeleri.
+ *  - Ayni fiziksel cihazin ayni turdeki ikinci arayuzu (orn. farenin MI_01&Col02
+ *    fare koleksiyonu) gizlenir; liste her fare icin bir satir gosterir.
+ *  - Cikarilmis ve hic veri gondermemis cihazlar gizlenir.
+ * Gizlenen bir arayuz bu sekmede gercekten veri gonderirse yine gorunur, boylece
+ * olculen hicbir giris saklanmaz. Asil islevi bilinmeyen gercek cihazlar gorunur. */
+static int ShowOnTab(int i, int wantType) {
+    const Dev *d = &g_snap[i];
+    if (d->type != wantType) return 0;
+    if ((wantType == RIM_TYPEKEYBOARD ? d->kbEvents : d->total) > 0) return 1;
+    if (d->removed || d->isVirtual || !d->h) return 0;
+    if (wantType == RIM_TYPEKEYBOARD && d->primary == DEVFN_MOUSE) return 0;
+    if (wantType == RIM_TYPEMOUSE && d->primary == DEVFN_KEYBOARD) return 0;
+    if (d->group)
+        for (int j = 0; j < g_nsnap; j++) {
+            const Dev *e = &g_snap[j];
+            if (j != i && e->type == d->type && e->group == d->group && !e->removed && e->iface < d->iface)
+                return 0;
+        }
+    return 1;
+}
+
 /* ======================================================================
  *  Ana cizim
  * ====================================================================== */
@@ -181,23 +237,38 @@ void Paint(HDC dc, int W, int H) {
     Fill(dc, 0, 0, W, H, C_BG);
     SetBkMode(dc, TRANSPARENT);
 
+    const int isKb = (g_tab == 1);
+    const int isPad = (g_tab == TAB_PAD);
+    const int wantType = isKb ? RIM_TYPEKEYBOARD : isPad ? RIM_PAD : RIM_TYPEMOUSE;
+
     EnterCriticalSection(&g_cs);
     g_nsnap = g_ndev;
     memcpy(g_snap, g_dev, sizeof(Dev) * g_ndev);
+    const InputDiag dg = g_diag;
+    if (isKb) {
+        for (int i = 0; i < g_ndev; i++) {
+            if (g_dev[i].type == RIM_TYPEKEYBOARD && g_dev[i].ivLen > 0) {
+                int nIv = g_dev[i].ivLen < KB_IV ? g_dev[i].ivLen : KB_IV;
+                memcpy(g_snapKb[i].iv, g_kbBuf[i].iv, sizeof(float) * nIv);
+            }
+        }
+    }
     LeaveCriticalSection(&g_cs);
+
+    /* bu sekmede listelenecek cihazlar */
+    unsigned char show[MAXDEV];
+    for (int i = 0; i < g_nsnap; i++) show[i] = (unsigned char)ShowOnTab(i, wantType);
 
     /* otomatik secim: son 0.5 sn'de en cok rapor gonderen */
     ULONGLONG now = GetTickCount64();
     int bestI = -1;
     long long bestSum = 0;
     long long recent[MAXDEV];
-    const int isKb = (g_tab == 1);
-    const int wantType = isKb ? RIM_TYPEKEYBOARD : RIM_TYPEMOUSE;
     int nType = 0;
     for (int i = 0; i < g_nsnap; i++) {
         Dev *d = &g_snap[i];
         long long s = 0;
-        if (d->type != wantType) { recent[i] = 0; continue; }
+        if (!show[i]) { recent[i] = 0; continue; }
         nType++;
         if (isKb) {
             ULONGLONG age = now - d->lastActive;
@@ -209,39 +280,35 @@ void Paint(HDC dc, int W, int H) {
         if (s > bestSum) { bestSum = s; bestI = i; }
     }
     if (!g_locked && bestI >= 0) g_sel = bestI;
-    if (g_sel >= g_nsnap || (g_sel >= 0 && g_snap[g_sel].type != wantType)) g_sel = -1;
+    if (g_sel >= g_nsnap || (g_sel >= 0 && !show[g_sel])) {
+        g_sel = -1;
+        g_locked = 0; /* kilitli cihaz listeden dustu: "KILITLI" etiketi takili kalmasin */
+    }
     if (g_sel < 0 && nType > 0) {
-        /* henuz hareket yoksa: gercek bir HID cihazi tercih et. Klavyede,
-         * farelerin makro icin actigi klavye arayuzlerini ve sanal (yazilim)
-         * cihazlari geri plana at. */
+        /* henuz hareket yoksa: asil islevi bu sekmenin turu olan, bagli, gercek cihazi tercih et */
+        const int wantFn = isKb ? DEVFN_KEYBOARD : isPad ? DEVFN_UNKNOWN : DEVFN_MOUSE;
         int bestScore = -1;
         for (int i = 0; i < g_nsnap; i++) {
             Dev *d = &g_snap[i];
-            if (d->type != wantType || !d->h || d->removed || wcscmp(d->conn, Tr(STR_D_CONN_RDP)) == 0) continue;
+            if (!show[i]) continue;
             int score = 0;
-            if (isKb) {
-                int sharedWithMouse = 0;
-                for (int j = 0; j < g_nsnap; j++)
-                    if (g_snap[j].type == RIM_TYPEMOUSE && g_snap[j].hasIds && d->hasIds && g_snap[j].vid == d->vid &&
-                        g_snap[j].pid == d->pid)
-                        sharedWithMouse = 1;
-                if (!sharedWithMouse) score += 2;
-                if (!ContainsI(d->name, L"Vir") && !ContainsI(d->name, L"virtual")) score += 4;
-                if (ContainsI(d->name, L"key") || ContainsI(d->name, L"klavye") || ContainsI(d->name, L"type")) score += 1;
-            }
+            if (!d->removed) score += 8;
+            if (!d->isVirtual && wcscmp(d->conn, Tr(STR_D_CONN_RDP)) != 0) score += 4;
+            if (wantFn && d->primary == wantFn) score += 2;
+            if (d->usbMaxHz > 0) score += 1;
             if (score > bestScore) { bestScore = score; g_sel = i; }
         }
-        if (g_sel < 0)
-            for (int i = 0; i < g_nsnap; i++)
-                if (g_snap[i].type == wantType) { g_sel = i; break; }
     }
     Dev *sd = g_sel >= 0 ? &g_snap[g_sel] : NULL;
     Stats st;
     memset(&st, 0, sizeof st);
     KbStats ks;
     memset(&ks, 0, sizeof ks);
-    if (sd && !isKb) ComputeStats(sd, &st);
-    if (sd && isKb) ComputeKb(sd, &ks);
+    if (sd && !isKb) {
+        if (isPad) ComputeStatsPad(sd, &st);
+        else ComputeStats(sd, &st);
+    }
+    if (sd && isKb) ComputeKb(sd, g_snapKb[g_sel].iv, &ks);
     int active = sd && (now - sd->lastActive) < 400 && sd->total > 0 && sd->lastRate > 0;
 
     const int pad = S(28);
@@ -253,8 +320,9 @@ void Paint(HDC dc, int W, int H) {
     Txt(dc, fTitle, C_DIM, x0, y, cw, S(30), L"POLLING RATE TEST", DT_LEFT | DT_VCENTER | DT_SINGLELINE, S(2));
     {
         int tx = x0 + S(190);
-        tx = TabButton(dc, &g_rcTab[0], tx, y, Tr(STR_TAB_MOUSE), !isKb) + S(6);
-        TabButton(dc, &g_rcTab[1], tx, y, Tr(STR_TAB_KB), isKb);
+        tx = TabButton(dc, &g_rcTab[0], tx, y, Tr(STR_TAB_MOUSE), g_tab == 0) + S(6);
+        tx = TabButton(dc, &g_rcTab[1], tx, y, Tr(STR_TAB_KB), isKb) + S(6);
+        TabButton(dc, &g_rcTab[TAB_PAD], tx, y, Tr(STR_TAB_PAD), isPad);
     }
     int bx = x0 + cw;
     Button(dc, &g_rcReset, bx, y, isKb ? Tr(STR_BTN_RESET) : Tr(STR_BTN_RESET_KEY), 0);
@@ -267,7 +335,9 @@ void Paint(HDC dc, int W, int H) {
 
     /* ---- cihaz ---- */
     Txt(dc, fLabel, C_DIM, x0, y, cw, S(16),
-        isKb ? (g_locked ? Tr(STR_LBL_KB_LOCKED) : Tr(STR_LBL_KB_DETECTED)) : (g_locked ? Tr(STR_LBL_MOUSE_LOCKED) : Tr(STR_LBL_MOUSE_DETECTED)),
+        isKb    ? (g_locked ? Tr(STR_LBL_KB_LOCKED) : Tr(STR_LBL_KB_DETECTED))
+        : isPad ? (g_locked ? Tr(STR_LBL_PAD_LOCKED) : Tr(STR_LBL_PAD_DETECTED))
+                : (g_locked ? Tr(STR_LBL_MOUSE_LOCKED) : Tr(STR_LBL_MOUSE_DETECTED)),
         DT_LEFT | DT_SINGLELINE, S(1));
     y += S(18);
     if (sd) {
@@ -277,17 +347,26 @@ void Paint(HDC dc, int W, int H) {
         WCHAR ids[64];
         if (sd->hasIds) swprintf_s(ids, 64, L"VID %04X   PID %04X", sd->vid, sd->pid);
         else wcscpy_s(ids, 64, Tr(STR_NO_IDS));
-        WCHAR btn[48];
-        if (isKb) wcscpy_s(btn, 48, Tr(STR_KEYS_NOT_LOGGED));
-        else if (sd->buttons > 0) swprintf_s(btn, 48, Tr(STR_BUTTONS_FMT), sd->buttons);
-        else wcscpy_s(btn, 48, Tr(STR_BUTTONS_UNKNOWN));
-        swprintf_s(b, 512, Tr(STR_DEVLINE_FMT), sd->mfg, ids, sd->conn, btn,
+        WCHAR btn[128];
+        if (isKb) wcscpy_s(btn, 128, Tr(STR_KEYS_NOT_LOGGED));
+        else if (sd->buttons > 0) swprintf_s(btn, 128, Tr(STR_BUTTONS_FMT), sd->buttons);
+        else wcscpy_s(btn, 128, Tr(STR_BUTTONS_UNKNOWN));
+        if (isPad && sd->padSize > 0) {
+            WCHAR tmp[128];
+            swprintf_s(tmp, 128, Tr(STR_PAD_REPORT_FMT), btn, sd->padRid, (int)sd->padSize);
+            wcscpy_s(btn, 128, tmp);
+        }
+        WCHAR conn[96];
+        if (sd->usbMaxHz > 0) swprintf_s(conn, 96, Tr(STR_CONN_USBMAX_FMT), sd->conn, UsbSpeedName(sd->usbSpeed), sd->usbMaxHz);
+        else wcscpy_s(conn, 96, sd->conn);
+        swprintf_s(b, 512, Tr(STR_DEVLINE_FMT), sd->mfg, ids, conn, btn,
                    sd->removed ? Tr(STR_DISCONNECTED) : L"");
         Txt(dc, fSmall, C_DIM, x0, y, cw, S(20), b, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
     } else {
-        Txt(dc, fName, C_TEXT, x0, y, cw, S(38), isKb ? Tr(STR_NO_KB) : Tr(STR_NO_MOUSE), DT_LEFT | DT_SINGLELINE, 0);
+        Txt(dc, fName, C_TEXT, x0, y, cw, S(38), isKb ? Tr(STR_NO_KB) : isPad ? Tr(STR_NO_PAD) : Tr(STR_NO_MOUSE),
+            DT_LEFT | DT_SINGLELINE, 0);
         y += S(38);
-        Txt(dc, fSmall, C_DIM, x0, y, cw, S(20), isKb ? Tr(STR_HINT_KB) : Tr(STR_HINT_MOUSE),
+        Txt(dc, fSmall, C_DIM, x0, y, cw, S(20), isKb ? Tr(STR_HINT_KB) : isPad ? Tr(STR_HINT_PAD) : Tr(STR_HINT_MOUSE),
             DT_LEFT | DT_SINGLELINE, 0);
     }
     y += S(34);
@@ -302,7 +381,7 @@ void Paint(HDC dc, int W, int H) {
     if (active) swprintf_s(vals[0], 32, L"%.0f", sd->lastRate); else wcscpy_s(vals[0], 32, L"—");
     wcscpy_s(subs[0], 48, Tr(STR_SUB_LAST100));
     if (st.avg > 0) swprintf_s(vals[1], 32, L"%.0f", st.avg); else wcscpy_s(vals[1], 32, L"—");
-    wcscpy_s(subs[1], 48, Tr(STR_SUB_MOVING));
+    wcscpy_s(subs[1], 48, isPad ? Tr(STR_SUB_ACTIVE) : Tr(STR_SUB_MOVING));
     if (st.peak > 0) swprintf_s(vals[2], 32, L"%.0f", st.peak); else wcscpy_s(vals[2], 32, L"—");
     wcscpy_s(subs[2], 48, Tr(STR_SUB_WINDOW));
     if (st.nSus >= 3 && st.avg > 0) swprintf_s(vals[3], 32, Tr(STR_STAB_FMT), st.stability); else wcscpy_s(vals[3], 32, L"—");
@@ -313,7 +392,7 @@ void Paint(HDC dc, int W, int H) {
     wcscpy_s(subs[4], 48, st.nonStandard ? Tr(STR_SUB_NONSTD) : L"Hz");
     if (st.avg > 0) {
         double us = 1e6 / st.avg;
-        if (us >= 1000) swprintf_s(vals[5], 32, L"%.2f", us / 1000.0), wcscpy_s(subs[5], 48, Tr(STR_SUB_MS_BETWEEN));
+        if (us >= 1000) swprintf_s(vals[5], 32, L"%.2f", us / 1000.0), DecSep(vals[5]), wcscpy_s(subs[5], 48, Tr(STR_SUB_MS_BETWEEN));
         else swprintf_s(vals[5], 32, L"%.0f", us), wcscpy_s(subs[5], 48, Tr(STR_SUB_US_BETWEEN));
     } else {
         wcscpy_s(vals[5], 32, L"—");
@@ -326,12 +405,12 @@ void Paint(HDC dc, int W, int H) {
         wcscpy_s(subs[0], 48, Tr(STR_SUB_PRESS_RELEASE));
         FmtInt(vals[1], 32, ks.nShort);
         wcscpy_s(subs[1], 48, Tr(STR_SUB_SHORT));
-        if (ks.mode) swprintf_s(vals[2], 32, L"%.0f", ks.tmin); else wcscpy_s(vals[2], 32, L"—");
+        if (ks.mode) swprintf_s(vals[2], 32, L"%.0f", ks.interval); else wcscpy_s(vals[2], 32, L"—");
         wcscpy_s(subs[2], 48, Tr(STR_SUB_US_BETWEEN));
         FmtInt(vals[3], 32, ks.same);
         wcscpy_s(subs[3], 48, Tr(STR_SUB_SAME));
-        if (ks.mode) swprintf_s(vals[4], 32, L"%d", ks.mode); else wcscpy_s(vals[4], 32, L"—");
-        wcscpy_s(subs[4], 48, ks.mode && ks.conf < 2 ? Tr(STR_SUB_ATLEAST) : L"Hz");
+        if (ks.mode) swprintf_s(vals[4], 32, ks.atFloor ? L"≥%d" : L"%d", ks.mode); else wcscpy_s(vals[4], 32, L"—");
+        wcscpy_s(subs[4], 48, ks.mode && (ks.conf < 2 || ks.atFloor) ? Tr(STR_SUB_ATLEAST) : L"Hz");
         const WCHAR *cf[3] = {Tr(STR_CONF_LOW), Tr(STR_CONF_MID), Tr(STR_CONF_HIGH)};
         wcscpy_s(vals[5], 32, ks.mode ? cf[ks.conf] : L"—");
         wcscpy_s(subs[5], 48, Tr(STR_SUB_CONF));
@@ -354,13 +433,40 @@ void Paint(HDC dc, int W, int H) {
     if (isKb) {
         if (!sd || !ks.mode)
             wcscpy_s(b, 512, Tr(STR_V_KB_HINT));
-        else if (ks.mode == 8000 && ks.conf == 2) {
+        else if (ks.capped && ks.conf >= 1) {
             ok = 1;
-            swprintf_s(b, 512, Tr(STR_V_KB_8K_FMT), ks.tmin);
+            swprintf_s(b, 512, Tr(STR_V_KB_CAPPED_FMT), ks.mode, UsbSpeedName(sd->usbSpeed), sd->usbMaxHz);
+        } else if (ks.atFloor && ks.conf >= 1) {
+            /* Windows teslim tabani: bundan hizli kademeler ayirt edilemez (stats.c) */
+            if (sd->usbMaxHz > 0) swprintf_s(b, 512, Tr(STR_V_KB_FLOOR_FMT), ks.mode, ks.floorUs, sd->usbMaxHz);
+            else swprintf_s(b, 512, Tr(STR_V_KB_FLOOR_NOUSB_FMT), ks.mode, ks.floorUs);
+        } else if (ks.mode == 8000 && ks.conf == 2) {
+            ok = 1;
+            swprintf_s(b, 512, Tr(STR_V_KB_8K_FMT), ks.interval);
         } else if (ks.conf == 2)
-            swprintf_s(b, 512, Tr(STR_V_KB_LIKELY_FMT), ks.mode, ks.tmin, ks.nShort);
+            swprintf_s(b, 512, Tr(STR_V_KB_LIKELY_FMT), ks.mode, ks.interval, ks.nCluster);
+        else {
+            /* yuksek guven icin kumede 10, toplamda 20 aralik gerekir (stats.c) */
+            double pc = ks.nCluster / 10.0, pn = ks.n / 20.0;
+            int pct = (int)(100.0 * (pc < pn ? pc : pn));
+            if (pct > 99) pct = 99;
+            swprintf_s(b, 512, Tr(STR_V_KB_ATLEAST_FMT), ks.mode, pct);
+        }
+    } else if (isPad) {
+        if (sd && sd->total == 0 && sd->padType == PADT_SWITCH && wcscmp(sd->conn, L"USB") == 0)
+            wcscpy_s(b, 512, Tr(STR_V_PAD_SWITCH_USB)); /* USB'de el sikismasi olmadan rapor yok */
+        else if (!sd || st.nSus < 10)
+            wcscpy_s(b, 512, Tr(STR_V_PAD_HINT));
+        else if ((sd->padType == PADT_PS4 || sd->padType == PADT_PS5) && wcscmp(sd->conn, L"Bluetooth") == 0 &&
+                 sd->padRid == 0x01)
+            swprintf_s(b, 512, Tr(STR_V_PAD_BT_BASIC_FMT), st.avg); /* DS4/DualSense BT temel mod: rapor 0x01 */
+        else if (st.nominal && st.stability >= 60) {
+            ok = 1;
+            swprintf_s(b, 512, Tr(STR_V_PAD_OK_FMT), st.nominal, st.avg, st.stability);
+        } else if (st.nominal)
+            swprintf_s(b, 512, Tr(STR_V_PAD_UNSTABLE_FMT), st.nominal, st.avg, st.stability);
         else
-            swprintf_s(b, 512, Tr(STR_V_KB_ATLEAST_FMT), ks.mode, ks.nShort);
+            swprintf_s(b, 512, Tr(STR_V_PAD_NONSTD_FMT), st.nominalRaw);
     } else if (!sd || st.nSus < 10) {
         wcscpy_s(b, 512, Tr(STR_V_MOUSE_HINT));
     } else if (st.nominal == 8000 && st.stability >= 60) {
@@ -404,7 +510,7 @@ void Paint(HDC dc, int W, int H) {
     int px = x0 + axisW, pw = cw - axisW, ph = gh;
     Fill(dc, px, gy, pw, ph, C_PANEL);
 
-    if (isKb) DrawKbHistogram(dc, sd, &ks, x0, axisW, px, gy, pw, ph);
+    if (isKb) DrawKbHistogram(dc, sd, sd ? g_snapKb[g_sel].iv : NULL, &ks, x0, axisW, px, gy, pw, ph);
     else {
     static WinRec w[HIST];
     int n = 0;
@@ -419,15 +525,19 @@ void Paint(HDC dc, int W, int H) {
     for (int i = 0; i < 10; i++)
         if (kScale[i] >= vmax * 1.04) { ymax = kScale[i]; break; }
     if (vmax * 1.04 > 40000) ymax = vmax * 1.1;
-    if (ymax < 1200) ymax = 1200;
+    /* fare: en az 1200 olcek; kumanda (60-1000 Hz) icin daha dar olcek */
+    if (isPad) { if (ymax < 300) ymax = 300; }
+    else if (ymax < 1200) ymax = 1200;
 
     /* yatay kilavuz cizgileri: standart hizlar */
-    for (int i = 0; i < 7; i++) {
-        double v = kStd[i];
+    const int *tiers = isPad ? kPadStd : kStd;
+    const int nTiers = isPad ? 8 : 7;
+    for (int i = 0; i < nTiers; i++) {
+        double v = tiers[i];
         if (v > ymax || v < ymax / 14.0) continue;
         int yy = gy + ph - (int)(v / ymax * ph);
         Fill(dc, px, yy, pw, 1, C_GRID);
-        swprintf_s(b2, 256, L"%d", kStd[i]);
+        swprintf_s(b2, 256, L"%d", tiers[i]);
         Txt(dc, fSmall, C_FAINT, x0, yy - S(9), axisW - S(8), S(18), b2, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, 0);
     }
     Txt(dc, fSmall, C_FAINT, x0, gy + ph - S(9), axisW - S(8), S(18), L"0", DT_RIGHT | DT_SINGLELINE | DT_VCENTER, 0);
@@ -437,7 +547,9 @@ void Paint(HDC dc, int W, int H) {
         if (xx <= px) xx = px;
         Fill(dc, xx, gy, 1, ph, C_GRID);
         swprintf_s(b2, 256, s == 0 ? Tr(STR_G_NOW) : Tr(STR_G_SEC_FMT), s);
-        Txt(dc, fSmall, C_FAINT, xx - S(40), gy + ph + S(4), S(80), S(18), b2, DT_CENTER | DT_SINGLELINE, 0);
+        /* "simdi" grafigin sag kenarina hizalanir, cerceveden tasmaz */
+        if (s == 0) Txt(dc, fSmall, C_FAINT, xx - S(80), gy + ph + S(4), S(80), S(18), b2, DT_RIGHT | DT_SINGLELINE, 0);
+        else Txt(dc, fSmall, C_FAINT, xx - S(40), gy + ph + S(4), S(80), S(18), b2, DT_CENTER | DT_SINGLELINE, 0);
     }
 
     if (n - start >= 2) {
@@ -465,7 +577,8 @@ void Paint(HDC dc, int W, int H) {
         SelectObject(dc, op);
         DeleteObject(pen);
     } else {
-        Txt(dc, fMid, C_FAINT, px, gy, pw, ph, Tr(STR_G_WAIT_MOUSE), DT_CENTER | DT_VCENTER | DT_SINGLELINE, 0);
+        Txt(dc, fMid, C_FAINT, px, gy, pw, ph, isPad ? Tr(STR_G_WAIT_PAD) : Tr(STR_G_WAIT_MOUSE),
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE, 0);
     }
     if (st.nominal) {
         int yy = gy + ph - 1 - (int)(st.nominal / ymax * (ph - 2));
@@ -480,7 +593,7 @@ void Paint(HDC dc, int W, int H) {
     int ty = gy + ph + S(30);
     int colName = x0, colId = x0 + (int)(cw * 0.48), colConn = x0 + (int)(cw * 0.60), colHz = x0 + (int)(cw * 0.72),
         colTot = x0 + (int)(cw * 0.80);
-    swprintf_s(b2, 256, L"%s  (%d)", isKb ? Tr(STR_T_KBS) : Tr(STR_T_MICE), nType);
+    swprintf_s(b2, 256, L"%s  (%d)", isKb ? Tr(STR_T_KBS) : isPad ? Tr(STR_T_PADS) : Tr(STR_T_MICE), nType);
     Txt(dc, fLabel, C_DIM, colName + S(14), ty, colId - colName - S(24), S(18), b2, DT_LEFT | DT_SINGLELINE, S(1));
     Txt(dc, fLabel, C_DIM, colId, ty, S(120), S(18), L"VID:PID", DT_LEFT | DT_SINGLELINE, S(1));
     Txt(dc, fLabel, C_DIM, colConn, ty, S(120), S(18), Tr(STR_T_CONN), DT_LEFT | DT_SINGLELINE, S(1));
@@ -493,7 +606,7 @@ void Paint(HDC dc, int W, int H) {
     /* siralama: secili once, sonra aktivite, sonra toplam */
     int order[MAXDEV], no = 0;
     for (int i = 0; i < g_nsnap; i++)
-        if (g_snap[i].type == wantType) order[no++] = i;
+        if (show[i]) order[no++] = i;
     for (int i = 0; i < no; i++)
         for (int j = i + 1; j < no; j++) {
             int a = order[i], c = order[j];
@@ -505,7 +618,8 @@ void Paint(HDC dc, int W, int H) {
         }
     g_nrows = 0;
     if (nType == 0) {
-        Txt(dc, fTable, C_FAINT, colName + S(14), ty + S(2), cw, rowH, isKb ? Tr(STR_T_NONE_KB) : Tr(STR_T_NONE_MOUSE),
+        Txt(dc, fTable, C_FAINT, colName + S(14), ty + S(2), cw, rowH,
+            isKb ? Tr(STR_T_NONE_KB) : isPad ? Tr(STR_T_NONE_PAD) : Tr(STR_T_NONE_MOUSE),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE, 0);
     }
     for (int r = 0; r < nShow && r < no; r++) {
@@ -525,8 +639,8 @@ void Paint(HDC dc, int W, int H) {
         Txt(dc, fTable, tc, colConn, ry, colHz - colConn, rowH, d->conn, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
         if (isKb) {
             KbStats rk;
-            ComputeKb(d, &rk);
-            if (rk.mode) swprintf_s(b2, 256, rk.conf < 2 ? L"≥ %d Hz" : L"%d Hz", rk.mode); else wcscpy_s(b2, 256, L"—");
+            ComputeKb(d, g_snapKb[i].iv, &rk);
+            if (rk.mode) swprintf_s(b2, 256, (rk.conf < 2 || rk.atFloor) ? L"≥ %d Hz" : L"%d Hz", rk.mode); else wcscpy_s(b2, 256, L"—");
         } else if (act) swprintf_s(b2, 256, L"%.0f", d->lastRate);
         else wcscpy_s(b2, 256, L"—");
         Txt(dc, fTable, tc, colHz, ry, colTot - colHz, rowH, b2, DT_LEFT | DT_VCENTER | DT_SINGLELINE, 0);
@@ -540,12 +654,27 @@ void Paint(HDC dc, int W, int H) {
     /* ---- alt bilgi ---- */
     int fy = H - footerH;
     Fill(dc, 0, fy - S(6), W, 1, C_GRID);
-    const WCHAR *bgWarn = (GetForegroundWindow() != g_hwnd)
+    /* kumanda HID raporlari arka planda da tam hizla gelir; uyari gerekmez */
+    const WCHAR *bgWarn = (GetForegroundWindow() != g_hwnd && !isPad)
         ? (isKb ? Tr(STR_F_BG_KB) : Tr(STR_F_BG_MOUSE))
         : L"";
-    if (isKb)
+    int diagLine = g_diagOn && !isKb;
+    if (diagLine) {
+        /* giris tanilama (input.c): 8000 Hz'de eksik sayimin nedenini ayirt etmek icin */
+        if (!dg.valid) wcscpy_s(b, 512, Tr(STR_DIAG_WAIT));
+        else {
+            WCHAR mv[16];
+            swprintf_s(mv, 16, L"%.1f", dg.avgMove);
+            DecSep(mv);
+            swprintf_s(b, 512, Tr(STR_DIAG_FMT), dg.pkts, dg.viaBuf, dg.viaMsg, dg.sw, dg.sinkPct, mv, dg.maxBatch,
+                       dg.idleWakes, dg.stray, dg.cpu, dg.cpuKind == 1 ? L" (E-core)" : dg.cpuKind == 2 ? L" (P-core)" : L"");
+        }
+    } else if (isKb)
         swprintf_s(b, 512, Tr(STR_F_KB_FMT), bgWarn);
+    else if (isPad)
+        swprintf_s(b, 512, Tr(STR_F_PAD_FMT), bgWarn);
     else
         swprintf_s(b, 512, Tr(STR_F_MOUSE_FMT), bgWarn);
-    Txt(dc, fSmall, bgWarn[0] ? C_TEXT : C_FAINT, x0, fy, cw, footerH - S(6), b, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
+    Txt(dc, fSmall, (bgWarn[0] || diagLine) ? C_TEXT : C_FAINT, x0, fy, cw, footerH - S(6), b,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
 }

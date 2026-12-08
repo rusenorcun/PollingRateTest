@@ -518,6 +518,7 @@ static void ProcessKeyboard(const RAWINPUT *ri) {
     d->kbEvents++;
     d->lastActive = GetTickCount64();
     LeaveCriticalSection(&g_cs);
+    InterlockedIncrement(&g_uiGen);
 }
 
 /* RIDEV_DEVNOTIFY bilerek kullanilmaz (bkz. RequestDeviceRefresh): cihaz degisikligi
@@ -664,6 +665,13 @@ static void Rollover(int force) {
     DiagPublish(el);
     LeaveCriticalSection(&g_cs);
 
+    /* Grafik son 15 sn'yi kaydirarak gosterir: son veriden sonra da grafik bosalana
+     * kadar her pencerede yeniden cizim iste; tamamen bostayken arayuz nabizla cizer. */
+    static ULONGLONG lastMoveTick = 0;
+    if (anyMoved) lastMoveTick = tick;
+    if (lastMoveTick && tick - lastMoveTick < (ULONGLONG)(GRAPH_N * WIN_MS) + 1000)
+        InterlockedIncrement(&g_uiGen);
+
     g_wasIdle = !anyMoved;
     g_curAny = 0;
     g_winLostFg = nowBg;
@@ -749,7 +757,10 @@ DWORD WINAPI InputThread(LPVOID param) {
             } else {
                 DWORD waitMs = (DWORD)(WIN_MS - elMs + 0.99);
                 if (waitMs < 1) waitMs = 1;
-                if (waitMs > 5) waitMs = 5;
+                /* Veri akarken pencere sonu 5 ms hassasiyetle yakalanir. Onceki ve bu pencerede
+                 * hic paket yoksa pencere sonuna kadar uyunur (bosta ~200 yerine ~10 uyanma/sn);
+                 * yeni giris MWMO_INPUTAVAILABLE ile is parcacigini hemen uyandirir. */
+                if (waitMs > 5 && !(g_wasIdle && !g_curAny)) waitMs = 5;
                 inputWake = MsgWaitForMultipleObjectsEx(0, NULL, waitMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0;
             }
         } else {

@@ -44,7 +44,11 @@ static HCURSOR g_arrowCursor = NULL;
 typedef UINT(WINAPI *PFN_TimePeriod)(UINT);
 static PFN_TimePeriod g_pTimeEndPeriod = NULL;
 int g_diagOn = 0;
+volatile LONG g_uiGen = 0;
+volatile LONG g_statsEpoch = 0;
 static HDEVNOTIFY g_devNotify[3];
+static ULONGLONG g_lastPaintTick = 0;
+#define UI_IDLE_REPAINT_MS 250 /* veri degismese de en az bu siklikta ciz ("aktif" sonmesi 400 ms) */
 
 /* Fare, klavye ve HID (kumanda) arayuzlerinin takilip cikarilmasini ana pencereye bildirt.
  * (Raw Input'un RIDEV_DEVNOTIFY'i toplu okumayla uyumsuz oldugu icin kullanilmaz; input.c) */
@@ -112,6 +116,7 @@ static void ResetStats(void) {
         g_dev[i].ivHead = g_dev[i].ivLen = 0;
         g_dev[i].lastQpc = g_dev[i].lastReportQpc = 0;
     }
+    InterlockedIncrement(&g_statsEpoch);
     LeaveCriticalSection(&g_cs);
 }
 
@@ -150,10 +155,19 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE || w == DBT_DEVNODES_CHANGED)
             RequestDeviceRefresh();
         break;
-    case WM_TIMER:
-        if (!IsIconic(h) && !g_paused)
-            InvalidateRect(h, NULL, FALSE);
+    case WM_TIMER: {
+        /* Bos durumda 30 FPS cizmek yerine yalnizca veri degistiginde ciz;
+         * yine de UI_IDLE_REPAINT_MS'de bir ciz ki zamana bagli durumlar (aktif / odak) guncellensin. */
+        static LONG lastGen = -1;
+        if (!IsIconic(h) && !g_paused) {
+            LONG gen = g_uiGen;
+            if (gen != lastGen || GetTickCount64() - g_lastPaintTick >= UI_IDLE_REPAINT_MS) {
+                lastGen = gen;
+                InvalidateRect(h, NULL, FALSE);
+            }
+        }
         return 0;
+    }
     case WM_ACTIVATE:
         InvalidateRect(h, NULL, FALSE);
         break;
@@ -190,6 +204,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             Paint(g_memDC, W, H);
             BitBlt(dc, 0, 0, W, H, g_memDC, 0, 0, SRCCOPY);
         }
+        g_lastPaintTick = GetTickCount64();
         EndPaint(h, &ps);
         return 0;
     }

@@ -231,6 +231,51 @@ static int ShowOnTab(int i, int wantType) {
 }
 
 /* ======================================================================
+ *  Klavye anlik goruntu / istatistik onbellegi
+ *  Klavye araliklari yalnizca tus olaylarinda degisir; her karede 32 KB kopya ve
+ *  8192 elemanli siralama yerine veri degismediyse onceki sonuc kullanilir.
+ * ====================================================================== */
+typedef struct { int valid, ivHead, ivLen; long long events; LONG epoch; } KbKey;
+static KbKey g_snapKbKey[MAXDEV];               /* g_snapKb[i] hangi veriden kopyalandi */
+static struct { KbKey key; int usbMaxHz; KbStats ks; } g_kbStatCache[MAXDEV];
+
+static KbKey MakeKbKey(const Dev *d, LONG epoch) {
+    KbKey k;
+    k.valid = 1;
+    k.ivHead = d->ivHead;
+    k.ivLen = d->ivLen;
+    k.events = d->kbEvents;
+    k.epoch = epoch;
+    return k;
+}
+
+static int SameKbKey(const KbKey *a, const KbKey *b) {
+    return a->valid && b->valid && a->ivHead == b->ivHead && a->ivLen == b->ivLen && a->events == b->events &&
+           a->epoch == b->epoch;
+}
+
+/* g_cs altinda cagrilir: klavye araliklarini yalnizca degistiyse anlik goruntuye kopyalar. */
+static void SnapshotKb(int i, LONG epoch) {
+    KbKey k = MakeKbKey(&g_dev[i], epoch);
+    if (SameKbKey(&k, &g_snapKbKey[i])) return;
+    int nIv = g_dev[i].ivLen < KB_IV ? g_dev[i].ivLen : KB_IV;
+    if (nIv > 0) memcpy(g_snapKb[i].iv, g_kbBuf[i].iv, sizeof(float) * nIv);
+    g_snapKbKey[i] = k;
+}
+
+static void GetKbStats(int i, KbStats *out) {
+    const Dev *d = &g_snap[i];
+    if (SameKbKey(&g_kbStatCache[i].key, &g_snapKbKey[i]) && g_kbStatCache[i].usbMaxHz == d->usbMaxHz) {
+        *out = g_kbStatCache[i].ks;
+        return;
+    }
+    ComputeKb(d, g_snapKb[i].iv, out);
+    g_kbStatCache[i].key = g_snapKbKey[i];
+    g_kbStatCache[i].usbMaxHz = d->usbMaxHz;
+    g_kbStatCache[i].ks = *out;
+}
+
+/* ======================================================================
  *  Ana cizim
  * ====================================================================== */
 void Paint(HDC dc, int W, int H) {
@@ -243,16 +288,19 @@ void Paint(HDC dc, int W, int H) {
 
     EnterCriticalSection(&g_cs);
     g_nsnap = g_ndev;
-    memcpy(g_snap, g_dev, sizeof(Dev) * g_ndev);
-    const InputDiag dg = g_diag;
-    if (isKb) {
-        for (int i = 0; i < g_ndev; i++) {
-            if (g_dev[i].type == RIM_TYPEKEYBOARD && g_dev[i].ivLen > 0) {
-                int nIv = g_dev[i].ivLen < KB_IV ? g_dev[i].ivLen : KB_IV;
-                memcpy(g_snapKb[i].iv, g_kbBuf[i].iv, sizeof(float) * nIv);
-            }
+    /* Kilit TIME_CRITICAL giris is parcaciginla paylasilir: yalnizca bu sekmede
+     * kullanilan cihazlari tam kopyala (cihaz basina ~9 KB); digerlerinin sadece turu
+     * gerekir (ShowOnTab ve tum satir / secim kodu once tur ve show[] ile suzer). */
+    const LONG epoch = g_statsEpoch;
+    for (int i = 0; i < g_ndev; i++) {
+        if (g_dev[i].type == wantType) {
+            g_snap[i] = g_dev[i];
+            if (isKb) SnapshotKb(i, epoch);
+        } else {
+            g_snap[i].type = g_dev[i].type;
         }
     }
+    const InputDiag dg = g_diag;
     LeaveCriticalSection(&g_cs);
 
     /* bu sekmede listelenecek cihazlar */
@@ -308,7 +356,7 @@ void Paint(HDC dc, int W, int H) {
         if (isPad) ComputeStatsPad(sd, &st);
         else ComputeStats(sd, &st);
     }
-    if (sd && isKb) ComputeKb(sd, g_snapKb[g_sel].iv, &ks);
+    if (sd && isKb) GetKbStats(g_sel, &ks);
     int active = sd && (now - sd->lastActive) < 400 && sd->total > 0 && sd->lastRate > 0;
 
     const int pad = S(28);
@@ -571,11 +619,18 @@ void Paint(HDC dc, int W, int H) {
         SelectObject(dc, GetStockObject(DC_BRUSH));
         Polygon(dc, pts, np + 2);
         /* cizgi */
-        HPEN pen = CreatePen(PS_SOLID, S(1.6) < 1 ? 1 : S(1.6), C_TEXT);
+        /* kalem bir kez olusturulur (DPI acilista sabitlenir) */
+        static HPEN pen = NULL;
+        static int penW = 0;
+        int wantW = S(1.6) < 1 ? 1 : S(1.6);
+        if (!pen || penW != wantW) {
+            if (pen) DeleteObject(pen);
+            pen = CreatePen(PS_SOLID, wantW, C_TEXT);
+            penW = wantW;
+        }
         HGDIOBJ op = SelectObject(dc, pen);
         Polyline(dc, pts, np);
         SelectObject(dc, op);
-        DeleteObject(pen);
     } else {
         Txt(dc, fMid, C_FAINT, px, gy, pw, ph, isPad ? Tr(STR_G_WAIT_PAD) : Tr(STR_G_WAIT_MOUSE),
             DT_CENTER | DT_VCENTER | DT_SINGLELINE, 0);
@@ -639,7 +694,7 @@ void Paint(HDC dc, int W, int H) {
         Txt(dc, fTable, tc, colConn, ry, colHz - colConn, rowH, d->conn, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
         if (isKb) {
             KbStats rk;
-            ComputeKb(d, g_snapKb[i].iv, &rk);
+            GetKbStats(i, &rk);
             if (rk.mode) swprintf_s(b2, 256, (rk.conf < 2 || rk.atFloor) ? L"≥ %d Hz" : L"%d Hz", rk.mode); else wcscpy_s(b2, 256, L"—");
         } else if (act) swprintf_s(b2, 256, L"%.0f", d->lastRate);
         else wcscpy_s(b2, 256, L"—");

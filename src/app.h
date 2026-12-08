@@ -173,6 +173,11 @@ extern HINSTANCE g_inst;
 extern HWND g_hwnd;
 extern InputDiag g_diag;           /* input.c yazar, ui.c g_cs altinda okur */
 extern int g_diagOn;               /* tanilama satiri gosterilsin mi ('D') */
+/* Arayuz yeniden cizim sayaci: giris / cihaz is parcaciklari ekranda gorunen veri
+ * degistiginde artirir; WM_TIMER yalnizca sayac degistiyse (veya nabizda) cizer. */
+extern volatile LONG g_uiGen;
+/* Sifirlama sayaci: ResetStats her cagrildiginda artar (arayuz onbellekleri icin). */
+extern volatile LONG g_statsEpoch;
 
 /* arayuz durumu / UI state */
 extern Dev g_snap[MAXDEV];

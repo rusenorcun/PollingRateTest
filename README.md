@@ -22,6 +22,12 @@ A lightweight, single-`.exe` Windows app that measures the real **polling rate**
 - **Klavye testi:** Tuş olayları arasındaki süreleri ölçer, aralık histogramı çizer ve klavyenin polling rate'ini tahmin eder.
 - **Kumanda testi:** USB veya Bluetooth oyun kumandalarının rapor hızını ölçer (60 / 125 / 250 / 500 / 1000 Hz ve standart dışı hızlar). DualSense, DualShock, Xbox, Switch, 8BitDo, HORI, PowerA, PDP, Razer, Logitech gibi markalardan 560'tan fazla modeli VID/PID'den tanır. Tanınmayan markalar **"Bilinmeyen kumanda"** olarak görünür ama rapor hızı yine ölçülür. DualSense ve DualShock 4'ün Bluetooth temel modda olduğunu da gösterir.
 - **Otomatik cihaz tespiti:** Marka, model, VID/PID ve bağlantı türünü (USB, Bluetooth, PS/2) cihazın kendisinden okur. Her sekmede yalnızca o türdeki gerçek cihazlar listelenir: klavyelerin fare arayüzleri, farelerin klavye (makro) arayüzleri ve yazılımsal sanal cihazlar (örn. Logitech G HUB sanal klavyesi, ekran paylaşım sürücüleri) gizlenir; bunlar o sekmede gerçekten veri gönderirse görünür. Birden çok fare veya klavye varsa o an kullanılanı seçer. İstenen cihaz listeden tıklanarak sabitlenebilir.
+- **Aralık (jitter) analizi:** Fare ve kumanda sekmesinde `J` ile grafik, raporlar arası süre dağılımına geçer: medyan, p95, p99, standart sapma ve **eksik rapor tahmini** (tespit edilen moda göre beklenen ile sayılan rapor farkı, üst sınır). Windows 8000 Hz girişi toplu teslim ettiği için değerler okuma başına ortalamadır.
+- **Ayarlar menüsü:** Üst bardaki **AYARLAR** düğmesi uzun süreli kaydı ve ekran panelini yönetir.
+- **Uzun süreli kayıt:** AYARLAR'daki **KAYDI BAŞLAT** düğmesiyle (veya fare / kumanda sekmesinde `L`) başlar. Her 100 ms pencere ve dakikalık özet (ortalama, p10/p50/p90, en düşük/en yüksek Hz) `Belgeler\PollingRateTest` klasörüne CSV olarak yazılır; Excel'in bölgesel ayarına uygun ayırıcı kullanılır. Pencere arka plandayken veya simge durumundayken de sürer: bu sırada bildirim alanında simge görünür, pencere arka plana ilk alındığında bir bildirim gösterilir ve simgeye sağ tıklayarak kayıt durdurulabilir. Windows'un arka plan kısıtlamasına denk gelen pencereler CSV'de `background = 1` olarak işaretlenir.
+- **Ekran paneli:** Ekranın seçilen köşesinde (sol/sağ üst, sol/sağ alt) fare ve kumandanın anlık rapor hızını, klavyenin saniyedeki tuş olayını gösteren, arkası şeffaf (isteğe bağlı yarı saydam), tıklamaları engellemeyen ve her zaman üstte duran bir panel. Hangi cihazların gösterileceği seçilebilir. Özel tam ekran oyunlarda görünmez; kenarlıksız pencere modunu kullanın.
+- **Dışa aktarma ve paylaşım:** `E` seçili cihazın son 60 saniyesini, istatistiklerini ve aralık dağılımını JSON olarak kaydeder. `C` pencerenin görüntüsünü panoya kopyalar (Ctrl+V ile yapıştırın).
+- **Ayarlar hatırlanır:** Son sekme, pencere konumu ve boyutu, grafik görünümü ve kilitli cihazlar `%APPDATA%\PollingRateTest\settings.ini` dosyasında saklanır.
 - **Tek dosya:** Kurulum, ek DLL veya .NET / VC++ runtime gerektirmez. 64-bit Windows 7, 8, 10 ve 11'de çalışır.
 - **Sade arayüz:** Siyah zemin üzerine kirli beyaz yazılar ve grafikler.
 
@@ -30,7 +36,7 @@ A lightweight, single-`.exe` Windows app that measures the real **polling rate**
 2. **FARE** sekmesi: Fareyi masada 2–3 saniye boyunca **hızlı ve kesintisiz daireler** çizerek hareket ettirin.
 3. **KLAVYE** sekmesi: Avucunuzu harf tuşlarının üzerine düz şekilde bastırıp kaldırın; bunu 10–20 kez tekrarlayın.
 4. **KUMANDA** sekmesi: İki analog çubuğu da 2–3 saniye boyunca sürekli daireler çizerek döndürün.
-5. Kısayollar (fare ve kumanda sekmelerinde): `Boşluk` duraklat, `R` sıfırla, `Esc` otomatik cihaz seçimine dön, `D` [tanı satırını](#tanı-debug-modu) aç/kapat (saniyedeki paket sayısı, Windows'un uygulamayı arka planda sayıp saymadığı, okuma yolu ve iş parçacığının çalıştığı çekirdek; 8000 Hz'de eksik ölçümün nedenini bulmak için).
+5. Kısayollar (fare ve kumanda sekmelerinde): `Boşluk` duraklat, `R` sıfırla, `Esc` otomatik cihaz seçimine dön, `J` aralık dağılımı, `L` kayıt, `E` dışa aktar, `C` panoya kopyala, `D` [tanı satırını](#tanı-debug-modu) aç/kapat (saniyedeki paket sayısı, Windows'un uygulamayı arka planda sayıp saymadığı, okuma yolu ve iş parçacığının çalıştığı çekirdek; 8000 Hz'de eksik ölçümün nedenini bulmak için).
 
 ### Tanı (debug) modu
 Fare veya kumanda sekmesindeyken `D` tuşu, alt bilgi satırını **tanı satırıyla** değiştirir; tekrar `D` ile eski satıra dönülür. Klavye sekmesinde kısayollar kapalı olduğu için tanı satırı yoktur. Satır yaklaşık saniyede bir yenilenir ve 8000 Hz'de eksik ölçümün nedenini ayırt etmek için kullanılır:
@@ -69,8 +75,8 @@ Veri yokken satır "TANI · toplanıyor…" gösterir. Fareyi hareket ettirince 
 - Polling rate'i fare veya klavyenin kendi yazılımından (Razer Synapse, Logitech G HUB vb.) ayarlayın.
 
 ### Gizlilik ve güvenlik
-- İnternete bağlanmaz. Dosya yazmaz, kayıt defterine dokunmaz, yönetici izni istemez.
-- **Klavye yalnızca KLAVYE sekmesi açıkken ve pencere öndeyken dinlenir.** Arka planda gelen tuş olayları işlenmeden atılır.
+- İnternete bağlanmaz, kayıt defterine dokunmaz, yönetici izni istemez. Yalnızca ayarları (`%APPDATA%\PollingRateTest\settings.ini`) ve sizin başlattığınız kayıt / dışa aktarma dosyalarını (`Belgeler\PollingRateTest`) yazar.
+- **Klavye ölçümü yalnızca KLAVYE sekmesi açıkken ve pencere öndeyken yapılır.** Ekran panelinde klavye açıksa panel için arka planda da yalnızca tuş olayı **sayısı** alınır; aralık ölçülmez.
 - **Hangi tuşa basıldığı hiçbir yerde saklanmaz.** Yalnızca olaylar arasındaki süre tutulur. Fareden de yalnızca rapor sayısı alınır. Kumandadan rapor sayısı, rapor kimliği ve boyutu alınır; tuş ve çubuk durumu okunmaz.
 - Yazılımla üretilen (`SendInput`) sahte girişler ölçüme katılmaz.
 - DLL'ler yalnızca `System32` klasöründen yüklenir (DLL hijacking koruması). Exe; CFG, CET, ASLR, DEP ve `/sdl` sertleştirmeleriyle derlenir.
@@ -93,6 +99,12 @@ Her çalıştırmada `output\` klasörüne tarih ve saat damgalı yeni bir exe �
 - **Keyboard test:** Measures the time between key events, draws an interval histogram and estimates the keyboard's polling rate.
 - **Gamepad test:** Measures the report rate of USB or Bluetooth gamepads (60 / 125 / 250 / 500 / 1000 Hz and non-standard rates). Recognizes more than 560 models from brands such as Sony, Xbox, Nintendo, 8BitDo, HORI, PowerA, PDP, Razer and Logitech by VID/PID. Gamepads from unknown brands are shown as **"Unknown gamepad"**, and their report rate is still measured. Also shows when a DualSense or DualShock 4 is in Bluetooth basic mode.
 - **Automatic device detection:** Reads brand, model, VID/PID and connection type (USB, Bluetooth, PS/2) from the device itself. Each tab lists only real devices of that type: a keyboard's mouse interfaces, a mouse's keyboard (macro) interfaces and software-only virtual devices (e.g. the Logitech G HUB virtual keyboard, screen-sharing drivers) are hidden, and they appear if they actually send data on that tab. With several mice or keyboards connected, it picks the one in use. Click a row in the list to lock onto a specific device.
+- **Interval (jitter) analysis:** On the mouse and gamepad tabs, `J` switches the graph to the distribution of time between reports: median, p95, p99, standard deviation and a **missing-report estimate** (expected vs. counted reports at the detected mode, an upper bound). Windows delivers 8000 Hz input in batches, so values are averaged per read.
+- **Settings menu:** The **SETTINGS** button in the top bar manages long-term recording and the on-screen panel.
+- **Long-term recording:** Start it with **START RECORDING** in SETTINGS (or `L` on the mouse / gamepad tab). Every 100 ms window and a per-minute summary (mean, p10/p50/p90, min/max Hz) are written as CSV to `Documents\PollingRateTest`, using the separator your Excel locale expects. It keeps running while the window is in the background or minimized: a tray icon shows meanwhile, a notification appears the first time the window goes to the background, and you can stop recording from the icon's right-click menu. Windows hit by Windows' background throttling are marked `background = 1` in the CSV.
+- **On-screen panel:** A small always-on-top, click-through panel with a transparent (optionally semi-transparent) background in the corner of your choice, showing the live report rate of the mouse and gamepad and key events per second for the keyboard. You choose which devices it shows. Not visible over exclusive fullscreen games; use borderless window mode.
+- **Export and sharing:** `E` saves the selected device's last 60 seconds, statistics and interval distribution as JSON. `C` copies a screenshot of the window to the clipboard (paste with Ctrl+V).
+- **Remembers settings:** Last tab, window position and size, graph view and locked devices are stored in `%APPDATA%\PollingRateTest\settings.ini`.
 - **Single file:** No installer, extra DLLs, or .NET / VC++ runtime needed. Runs on 64-bit Windows 7, 8, 10 and 11.
 - **Minimal UI:** Off-white text and graphs on a black background.
 
@@ -101,7 +113,7 @@ Her çalıştırmada `output\` klasörüne tarih ve saat damgalı yeni bir exe �
 2. **FARE (Mouse)** tab: Move the mouse in **fast, continuous circles** on your desk for 2–3 seconds.
 3. **KLAVYE (Keyboard)** tab: Press your palm flat onto the letter keys and lift it; repeat 10–20 times.
 4. **KUMANDA (Gamepad)** tab: Rotate both analog sticks in continuous circles for 2–3 seconds.
-5. Shortcuts (mouse and gamepad tabs): `Space` pause, `R` reset, `Esc` return to automatic device selection, `D` toggle the [diagnostics line](#diagnostics-debug-mode) (packets per second, whether Windows treats the app as background, the read path and the CPU core of the input thread; useful when 8000 Hz reads low).
+5. Shortcuts (mouse and gamepad tabs): `Space` pause, `R` reset, `Esc` return to automatic device selection, `J` interval distribution, `L` record, `E` export, `C` copy to clipboard, `D` toggle the [diagnostics line](#diagnostics-debug-mode) (packets per second, whether Windows treats the app as background, the read path and the CPU core of the input thread; useful when 8000 Hz reads low).
 
 ### Diagnostics (debug) mode
 On the mouse or gamepad tab, the `D` key replaces the footer with a **diagnostics line**; press `D` again to go back. The keyboard tab has shortcuts disabled, so it has no diagnostics line. The line refreshes about once per second and helps tell why 8000 Hz reads low:
@@ -140,8 +152,8 @@ With no data yet, the line shows "DIAGNOSTICS · collecting…". Move the mouse 
 - Set the polling rate in the device's own software (Razer Synapse, Logitech G HUB, etc.).
 
 ### Privacy & security
-- No network access. Writes no files, doesn't touch the registry, and needs no administrator rights.
-- **The keyboard is only read while the KEYBOARD tab is open and the window is in the foreground.** Key events that arrive in the background are discarded unprocessed.
+- No network access, doesn't touch the registry, and needs no administrator rights. It only writes its settings (`%APPDATA%\PollingRateTest\settings.ini`) and the recording / export files you start (`Documents\PollingRateTest`).
+- **The keyboard is only measured while the KEYBOARD tab is open and the window is in the foreground.** If the on-screen panel shows the keyboard, only the key event **count** is also taken in the background for the panel; no intervals are measured.
 - **Which key was pressed is never stored.** Only the time between events is kept. From the mouse, only the report count is used. From a gamepad, only the report count, report ID and size are used; button and stick states are not read.
 - Synthetic input (`SendInput`) is ignored.
 - DLLs are loaded only from `System32` (DLL-hijacking protection). The exe is built with CFG, CET, ASLR, DEP and `/sdl` hardening.
@@ -168,6 +180,10 @@ Every run creates a new date- and time-stamped exe in `output\`, for example `Po
 | `src/padlist.h` | Bilinen kumanda tablosu (SDL'den üretilir) | Known gamepad table (generated from SDL) |
 | `src/stats.c` | Fare / kumanda hız istatistikleri ve klavye aralık tahmini | Mouse / gamepad rate statistics and keyboard interval estimation |
 | `src/ui.c` | GDI ile tüm çizim: istatistikler, grafik, histogram, tablo | All GDI rendering: stats, graph, histogram, table |
+| `src/logger.c` | Uzun süreli CSV kaydı ve JSON dışa aktarma | Long-term CSV recording and JSON export |
+| `src/overlay.c` | Ekran paneli (şeffaf, her zaman üstte) | On-screen panel (transparent, always on top) |
+| `src/settings.c` | Ayarların kaydı (`settings.ini`) | Persisted settings (`settings.ini`) |
+| `src/version.h` | Tek sürüm kaynağı (exe ve dışa aktarma) | Single version source (exe and export) |
 | `src/security.c` | Güvenli DLL yükleme | Secure DLL loading |
 | `src/app.rc` | Exe ikonu ve sürüm bilgisi | Exe icon and version information |
 | `src/app.ico` | Uygulama ikonu | App icon |

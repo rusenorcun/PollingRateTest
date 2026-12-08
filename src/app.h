@@ -66,8 +66,12 @@ typedef unsigned __int64 QWORD; /* NEXTRAWINPUTBLOCK icin */
 #define C_DIM    RGB(138, 135, 126)
 #define C_FAINT  RGB(78, 76, 71)
 
+#define JIT_N     4096     /* saklanan fare / kumanda okuma araligi sayisi (jitter) */
+#define JIT_GAP_US 20000.0 /* bundan uzun bosluk = hareketsizlik, aralik sayilmaz */
+
 typedef struct { int cnt; float ms; unsigned char bg; } WinRec;
 typedef struct { float iv[KB_IV]; } KbBuf;
+typedef struct { float iv[JIT_N]; } JitBuf;
 
 typedef struct {
     HANDLE h;
@@ -106,7 +110,28 @@ typedef struct {
     unsigned char isVirtual;   /* yazilimsal cihaz: aygit agacinda USB/Bluetooth yerine ROOT/SWD altinda */
     unsigned short iface;      /* (MI << 8) | Col: ayni fiziksel cihazin arayuzlerini siralamak icin */
     unsigned long group;       /* ayni fiziksel cihazin arayuzlerinin ortak ata dugumu (DEVINST), 0 = bilinmiyor */
+    unsigned long histSeq;     /* hist'e eklenen pencere sayisi (sifirlamada da artmaya devam eder; kayit icin) */
+    /* jitter: giris is parcacigi yazar (kilitsiz), arayuz g_cs altinda kopyalar */
+    int jitHead, jitLen;
+    unsigned long jitSeq;      /* eklenen aralik sayisi (onbellek anahtari) */
+    LONGLONG jitLastQpc;       /* bu cihazin paket getiren son okumasi */
+    int jitPend;               /* bu okumada gelen paket sayisi */
+    /* ekran paneli: klavye olay/sn (yalnizca sayi; tus kodu tutulmaz) */
+    int kbWin;                 /* bu 100 ms penceresindeki tus olayi */
+    float kbRate;              /* olay/sn, ustel ortalama (Rollover) */
 } Dev;
+
+/* Fare / kumanda okuma araligi dagilimi (stats.c) */
+typedef struct {
+    int n;
+    double mean, sd, p1, p5, p50, p95, p99, minv, maxv;
+} JitStats;
+
+/* 100 ms pencerelerinden eksik rapor tahmini (stats.c) */
+typedef struct {
+    int valid;
+    double expected, counted, missed, pct; /* pct = missed / expected * 100 */
+} MissStats;
 
 /* Giris is parcacigi tanilama ozeti (son ~1 sn, fare / kumanda modu). 'D' ile gosterilir. */
 typedef struct {
@@ -160,7 +185,12 @@ extern KbBuf g_kbBuf[MAXDEV];
 extern int g_ndev;
 extern CRITICAL_SECTION g_cs;
 extern volatile LONG g_paused;
-extern volatile LONG g_kbActive;   /* klavye sekmesi acik mi */
+extern volatile LONG g_kbActive;   /* hassas klavye olcumu: klavye sekmesi acik VE pencere onde */
+/* Raw Input'a kaydedilen cihaz turleri */
+enum { CAP_M = 1, CAP_K = 2, CAP_P = 4 };
+extern volatile LONG g_capExtra;   /* ekran paneli / kayit icin sekmeden bagimsiz dinlenen turler */
+#define WM_APP_CAPTURE (WM_APP + 2) /* giris is parcacigi: kayit kumesini yeniden hesapla */
+#define WM_APP_TRAY    (WM_APP + 3) /* bildirim alani simgesi geri cagrisi */
 extern int g_tab;                  /* 0 = fare, 1 = klavye, 2 = kumanda */
 extern int g_selT[NTABS], g_lockedT[NTABS];
 extern RECT g_rcTab[NTABS];
@@ -178,6 +208,35 @@ extern int g_diagOn;               /* tanilama satiri gosterilsin mi ('D') */
 extern volatile LONG g_uiGen;
 /* Sifirlama sayaci: ResetStats her cagrildiginda artar (arayuz onbellekleri icin). */
 extern volatile LONG g_statsEpoch;
+extern JitBuf g_jitBuf[MAXDEV];
+extern JitBuf g_snapJit[MAXDEV];
+extern int g_view;                 /* fare / kumanda grafigi: 0 = rapor hizi, 1 = aralik dagilimi */
+extern RECT g_rcCopy, g_rcLog, g_rcExport, g_rcView, g_rcSettings;
+extern int g_settingsOpen;         /* AYARLAR sayfasi acik mi */
+
+/* ayarlar sayfasindaki tiklanabilir denetimler (ui.c doldurur, main.c isler) */
+enum {
+    CTL_NONE = 0, CTL_CLOSE, CTL_LOG_TOGGLE, CTL_OPEN_FOLDER,
+    CTL_OV_TOGGLE, CTL_OV_CORNER0, CTL_OV_CORNER1, CTL_OV_CORNER2, CTL_OV_CORNER3,
+    CTL_OV_MOUSE, CTL_OV_KB, CTL_OV_PAD, CTL_OV_BG_CLEAR, CTL_OV_BG_DIM
+};
+#define MAXCTL 32
+typedef struct { RECT rc; int id; } Ctl;
+extern Ctl g_ctl[MAXCTL];
+extern int g_nctl;
+
+/* ekran paneli ayarlari (overlay.c, settings.ini'de saklanir) */
+typedef struct {
+    int on;
+    int corner;        /* 0 sol ust, 1 sag ust, 2 sol alt, 3 sag alt */
+    int mask;          /* CAP_M | CAP_K | CAP_P: gosterilecek turler */
+    int dimBg;         /* 0 tamamen seffaf, 1 yari saydam zemin */
+} OverlayCfg;
+extern OverlayCfg g_ov;
+/* kisa bildirim (alt bilgi satirinda gosterilir) */
+extern WCHAR g_toast[512];
+extern ULONGLONG g_toastUntil;
+void ShowToast(const WCHAR *msg);
 
 /* arayuz durumu / UI state */
 extern Dev g_snap[MAXDEV];
@@ -216,6 +275,36 @@ void Chrono(const Dev *d, WinRec *out, int *n);
 void ComputeStats(const Dev *d, Stats *st);
 void ComputeStatsPad(const Dev *d, Stats *st);
 void ComputeKb(const Dev *d, const float *iv, KbStats *k);
+void ComputeJitter(const float *iv, int n, JitStats *j);
+void ComputeMissed(const Dev *d, const Stats *st, int pad, MissStats *m);
+
+/* settings.c */
+typedef struct {
+    int valid;
+    WINDOWPLACEMENT wp;
+} SavedPlacement;
+extern WCHAR g_pendingLock[NTABS][600]; /* acilista kilitlenecek cihaz yolu (cihaz gorunene kadar bekler) */
+void LoadSettings(SavedPlacement *pl);
+void SaveSettings(HWND h);
+
+/* logger.c: uzun sureli kayit ve disa aktarma */
+int  LogIsOn(void);
+ULONGLONG LogElapsedMs(void);
+void LogToggle(void);
+void LogPump(void);                /* arayuz zamanlayicisindan cagrilir */
+void LogStop(void);
+void ExportNow(void);
+int  GetOutputDir(WCHAR *out, int n);
+void OpenOutputDir(void);
+const WCHAR *LogDir(void);         /* son kayit klasoru (bos olabilir) */
+
+/* overlay.c: ekran kosesindeki seffaf anlik hiz paneli */
+void OverlayApply(void);           /* g_ov degisti: pencereyi ac / kapat / tasi */
+void OverlayTick(void);            /* arayuz zamanlayicisindan: degerleri yenile */
+void OverlayDestroy(void);
+
+/* main.c: kayit ve panel degisince giris is parcacigina bildir */
+void UpdateCaptureExtra(void);
 
 /* ui.c */
 void MakeFonts(void);

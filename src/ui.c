@@ -263,6 +263,240 @@ static void SnapshotKb(int i, LONG epoch) {
     g_snapKbKey[i] = k;
 }
 
+/* ---- fare / kumanda okuma araligi (jitter) anlik goruntusu ve onbellegi ---- */
+typedef struct { int valid; unsigned long seq; int len; LONG epoch; } JitKey;
+static JitKey g_snapJitKey[MAXDEV];
+static struct { JitKey key; JitStats js; } g_jitStatCache[MAXDEV];
+
+static int SameJitKey(const JitKey *a, const JitKey *b) {
+    return a->valid && b->valid && a->seq == b->seq && a->len == b->len && a->epoch == b->epoch;
+}
+
+/* g_cs altinda cagrilir */
+static void SnapshotJit(int i, LONG epoch) {
+    JitKey k;
+    k.valid = 1;
+    k.seq = g_dev[i].jitSeq;
+    k.len = g_dev[i].jitLen;
+    k.epoch = epoch;
+    if (SameJitKey(&k, &g_snapJitKey[i])) return;
+    int n = k.len < JIT_N ? k.len : JIT_N;
+    if (n > 0) memcpy(g_snapJit[i].iv, g_jitBuf[i].iv, sizeof(float) * n);
+    g_snapJitKey[i] = k;
+}
+
+static void GetJitStats(int i, JitStats *out) {
+    if (SameJitKey(&g_jitStatCache[i].key, &g_snapJitKey[i])) { *out = g_jitStatCache[i].js; return; }
+    int n = g_snapJitKey[i].valid ? g_snapJitKey[i].len : 0;
+    ComputeJitter(g_snapJit[i].iv, n, out);
+    g_jitStatCache[i].key = g_snapJitKey[i];
+    g_jitStatCache[i].js = *out;
+}
+
+static void FmtUs(WCHAR *out, int n, double us) {
+    if (us >= 1000.0) swprintf_s(out, n, L"%.2f ms", us / 1000.0);
+    else swprintf_s(out, n, L"%.0f µs", us);
+    DecSep(out);
+}
+
+/* Okuma araligi histogrami: x = us, kilavuz = tespit edilen modun rapor araligi. */
+static void DrawJitHistogram(HDC dc, int sel, const Stats *st, const MissStats *ms, int x0, int axisW, int px, int gy,
+                             int pw, int ph) {
+    JitStats js;
+    memset(&js, 0, sizeof js);
+    if (sel >= 0) GetJitStats(sel, &js);
+    double P = st->nominal ? 1e6 / st->nominal : (js.p50 > 0 ? js.p50 : 1000.0);
+    double range = 4.0 * P;
+    if (range > JIT_GAP_US) range = JIT_GAP_US;
+    if (range < 200.0) range = 200.0;
+
+    enum { NB = 80 };
+    int bins[NB];
+    memset(bins, 0, sizeof bins);
+    int maxc = 0, over = 0;
+    const float *iv = sel >= 0 ? g_snapJit[sel].iv : NULL;
+    int n = js.n;
+    for (int i = 0; iv && i < n; i++) {
+        double v = iv[i];
+        if (v < 0) continue;
+        if (v >= range) { over++; continue; }
+        int b = (int)(v / range * NB);
+        if (b >= 0 && b < NB && ++bins[b] > maxc) maxc = bins[b];
+    }
+    WCHAR t[160], a[32], c[32], d2[32], e[32];
+    for (int q = 0; q <= 4; q++) {
+        int xx = px + (int)((double)q / 4 * (pw - 1));
+        Fill(dc, xx, gy, 1, ph, C_GRID);
+        if (q == 0) wcscpy_s(t, 160, L"0"); else FmtUs(t, 160, range * q / 4);
+        if (q == 4) Txt(dc, fSmall, C_FAINT, xx - S(80), gy + ph + S(4), S(80), S(18), t, DT_RIGHT | DT_SINGLELINE, 0);
+        else Txt(dc, fSmall, C_FAINT, xx - S(40), gy + ph + S(4), S(80), S(18), t, DT_CENTER | DT_SINGLELINE, 0);
+    }
+    int ymax = maxc < 4 ? 4 : maxc + maxc / 8 + 1;
+    for (int q = 1; q <= 2; q++) {
+        int v = ymax * q / 2;
+        int yy = gy + ph - (int)((double)v / ymax * ph);
+        Fill(dc, px, yy, pw, 1, C_GRID);
+        swprintf_s(t, 160, L"%d", v);
+        Txt(dc, fSmall, C_FAINT, x0, yy - S(9), axisW - S(8), S(18), t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, 0);
+    }
+    Txt(dc, fSmall, C_FAINT, x0, gy + ph - S(9), axisW - S(8), S(18), L"0", DT_RIGHT | DT_SINGLELINE | DT_VCENTER, 0);
+    if (maxc == 0) {
+        Txt(dc, fMid, C_FAINT, px, gy, pw, ph, Tr(STR_G_WAIT_JIT), DT_CENTER | DT_VCENTER | DT_SINGLELINE, 0);
+        return;
+    }
+    double bw = (double)(pw - 1) / NB;
+    for (int b = 0; b < NB; b++) {
+        if (!bins[b]) continue;
+        int bh = (int)((double)bins[b] / ymax * (ph - 2));
+        if (bh < 1) bh = 1;
+        int bx = px + (int)(b * bw) + 1;
+        int bwi = (int)bw - 1;
+        if (bwi < 1) bwi = 1;
+        Fill(dc, bx, gy + ph - 1 - bh, bwi, bh, C_TEXT);
+    }
+    /* beklenen rapor araligi kilavuzu */
+    if (st->nominal) {
+        int xx = px + (int)(P / range * (pw - 1));
+        for (int yy = gy; yy < gy + ph; yy += S(8)) Fill(dc, xx, yy, 1, S(4), C_DIM);
+        FmtUs(a, 32, P);
+        swprintf_s(t, 160, L"%d Hz = %s", st->nominal, a);
+        Txt(dc, fSmall, C_DIM, xx + S(6), gy + S(4), S(200), S(18), t, DT_LEFT | DT_SINGLELINE | DT_NOCLIP, 0);
+    }
+    /* sag ust: yuzdelikler ve eksik rapor tahmini */
+    FmtUs(a, 32, js.p50);
+    FmtUs(c, 32, js.p95);
+    FmtUs(d2, 32, js.p99);
+    FmtUs(e, 32, js.sd);
+    swprintf_s(t, 160, Tr(STR_G_JIT_STATS_FMT), a, c, d2, e, js.n);
+    Txt(dc, fSmall, C_TEXT, px, gy + S(4), pw - S(10), S(18), t, DT_RIGHT | DT_SINGLELINE, 0);
+    if (ms->valid) {
+        WCHAR pc[32];
+        swprintf_s(pc, 32, L"%.2f", ms->pct);
+        DecSep(pc);
+        swprintf_s(t, 160, Tr(STR_G_JIT_MISSED_FMT), ms->missed, pc);
+    } else {
+        wcscpy_s(t, 160, Tr(STR_G_JIT_MISSED_NA));
+    }
+    Txt(dc, fSmall, C_TEXT, px, gy + S(22), pw - S(10), S(18), t, DT_RIGHT | DT_SINGLELINE, 0);
+    if (over > 0) {
+        swprintf_s(t, 160, Tr(STR_G_JIT_OVER_FMT), over);
+        Txt(dc, fSmall, C_DIM, px, gy + S(40), pw - S(10), S(18), t, DT_RIGHT | DT_SINGLELINE, 0);
+    }
+}
+
+/* Kucuk eylem dugmesi (sag hizali, x = sag kenar) */
+static void SmallButton(HDC dc, RECT *rc, int x, int y, const WCHAR *label, int active) {
+    SelectObject(dc, fLabel);
+    SetTextCharacterExtra(dc, S(1));
+    SIZE sz;
+    GetTextExtentPoint32W(dc, label, (int)wcslen(label), &sz);
+    SetTextCharacterExtra(dc, 0);
+    int w = sz.cx + S(20), h = S(24);
+    x -= w;
+    SetRect(rc, x, y, x + w, y + h);
+    if (active) {
+        Fill(dc, x, y, w, h, C_TEXT);
+        Txt(dc, fLabel, C_BG, x, y, w, h, label, DT_CENTER | DT_VCENTER | DT_SINGLELINE, S(1));
+    } else {
+        Frame(dc, x, y, w, h, C_LINE);
+        Txt(dc, fLabel, C_DIM, x, y, w, h, label, DT_CENTER | DT_VCENTER | DT_SINGLELINE, S(1));
+    }
+}
+
+/* ======================================================================
+ *  Ayarlar sayfasi: uzun sureli kayit ve ekran paneli
+ * ====================================================================== */
+static void AddCtl(const RECT *rc, int id) {
+    if (id == CTL_NONE || g_nctl >= MAXCTL) return;
+    g_ctl[g_nctl].rc = *rc;
+    g_ctl[g_nctl].id = id;
+    g_nctl++;
+}
+
+static int TabButton(HDC dc, RECT *rc, int x, int y, const WCHAR *label, int active);
+
+static int CtlBtn(HDC dc, int x, int y, const WCHAR *label, int active, int id) {
+    RECT rc;
+    int r = TabButton(dc, &rc, x, y, label, active);
+    AddCtl(&rc, id);
+    return r;
+}
+
+static void Section(HDC dc, int x0, int y, int cw, const WCHAR *title) {
+    Txt(dc, fLabel, C_DIM, x0, y, cw, S(16), title, DT_LEFT | DT_SINGLELINE, S(1));
+    Fill(dc, x0, y + S(22), cw, 1, C_LINE);
+}
+
+static void RowLabel(HDC dc, int x0, int y, const WCHAR *label) {
+    Txt(dc, fSmall, C_DIM, x0, y, S(120), S(30), label, DT_LEFT | DT_VCENTER | DT_SINGLELINE, 0);
+}
+
+static void DrawSettingsPage(HDC dc, int x0, int y, int cw, int W, int H) {
+    WCHAR t[1024];
+    static WCHAR dir[MAX_PATH];
+    if (!dir[0] && !GetOutputDir(dir, MAX_PATH)) wcscpy_s(dir, MAX_PATH, L"Documents\\PollingRateTest");
+    const int infoW = cw > S(980) ? S(980) : cw;
+    const int lx = x0 + S(120); /* satir dugmelerinin basladigi sutun */
+
+    Txt(dc, fName, C_TEXT, x0, y, cw, S(38), Tr(STR_SET_TITLE), DT_LEFT | DT_SINGLELINE, 0);
+    {
+        RECT rc;
+        SmallButton(dc, &rc, x0 + cw, y + S(6), Tr(STR_SET_CLOSE), 0);
+        AddCtl(&rc, CTL_CLOSE);
+    }
+    y += S(54);
+
+    /* ---- uzun sureli kayit ---- */
+    Section(dc, x0, y, cw, Tr(STR_SET_LOG_SECTION));
+    y += S(34);
+    int on = LogIsOn();
+    int x = CtlBtn(dc, x0, y, on ? Tr(STR_SET_LOG_STOP) : Tr(STR_SET_LOG_START), on, CTL_LOG_TOGGLE) + S(8);
+    x = CtlBtn(dc, x, y, Tr(STR_SET_OPEN_FOLDER), 0, CTL_OPEN_FOLDER) + S(18);
+    if (on) {
+        ULONGLONG s = LogElapsedMs() / 1000;
+        swprintf_s(t, 1024, Tr(STR_SET_LOG_ON_FMT), (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+    } else {
+        wcscpy_s(t, 1024, Tr(STR_SET_LOG_OFF));
+    }
+    Txt(dc, fMid, on ? C_TEXT : C_DIM, x, y, x0 + cw - x, S(30), t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
+    y += S(42);
+    swprintf_s(t, 1024, Tr(STR_SET_LOG_INFO_FMT), dir);
+    Txt(dc, fSmall, C_DIM, x0, y, infoW, S(80), t, DT_LEFT | DT_WORDBREAK, 0);
+    y += S(92);
+
+    /* ---- ekran paneli ---- */
+    Section(dc, x0, y, cw, Tr(STR_SET_OV_SECTION));
+    y += S(34);
+    RowLabel(dc, x0, y, Tr(STR_SET_OV_STATE));
+    x = CtlBtn(dc, lx, y, Tr(STR_SET_ON), g_ov.on, g_ov.on ? CTL_NONE : CTL_OV_TOGGLE) + S(6);
+    CtlBtn(dc, x, y, Tr(STR_SET_OFF), !g_ov.on, g_ov.on ? CTL_OV_TOGGLE : CTL_NONE);
+    y += S(40);
+    RowLabel(dc, x0, y, Tr(STR_SET_OV_CORNER));
+    x = lx;
+    {
+        const StrId corners[4] = {STR_SET_TL, STR_SET_TR, STR_SET_BL, STR_SET_BR};
+        for (int i = 0; i < 4; i++) x = CtlBtn(dc, x, y, Tr(corners[i]), g_ov.corner == i, CTL_OV_CORNER0 + i) + S(6);
+    }
+    y += S(40);
+    RowLabel(dc, x0, y, Tr(STR_SET_OV_SHOW));
+    x = CtlBtn(dc, lx, y, Tr(STR_TAB_MOUSE), (g_ov.mask & CAP_M) != 0, CTL_OV_MOUSE) + S(6);
+    x = CtlBtn(dc, x, y, Tr(STR_TAB_KB), (g_ov.mask & CAP_K) != 0, CTL_OV_KB) + S(6);
+    CtlBtn(dc, x, y, Tr(STR_TAB_PAD), (g_ov.mask & CAP_P) != 0, CTL_OV_PAD);
+    y += S(40);
+    RowLabel(dc, x0, y, Tr(STR_SET_OV_BG));
+    x = CtlBtn(dc, lx, y, Tr(STR_SET_BG_CLEAR), !g_ov.dimBg, CTL_OV_BG_CLEAR) + S(6);
+    CtlBtn(dc, x, y, Tr(STR_SET_BG_DIM), g_ov.dimBg, CTL_OV_BG_DIM);
+    y += S(44);
+    Txt(dc, fSmall, C_DIM, x0, y, infoW, S(80), Tr(STR_SET_OV_INFO), DT_LEFT | DT_WORDBREAK, 0);
+
+    /* ---- alt bilgi ---- */
+    int footerH = S(30), fy = H - footerH;
+    Fill(dc, 0, fy - S(6), W, 1, C_GRID);
+    int toast = GetTickCount64() < g_toastUntil && g_toast[0];
+    Txt(dc, fSmall, toast ? C_TEXT : C_FAINT, x0, fy, cw, footerH - S(6), toast ? g_toast : Tr(STR_SET_FOOTER),
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | (toast ? DT_PATH_ELLIPSIS : DT_END_ELLIPSIS), 0);
+}
+
 static void GetKbStats(int i, KbStats *out) {
     const Dev *d = &g_snap[i];
     if (SameKbKey(&g_kbStatCache[i].key, &g_snapKbKey[i]) && g_kbStatCache[i].usbMaxHz == d->usbMaxHz) {
@@ -279,6 +513,7 @@ static void GetKbStats(int i, KbStats *out) {
  *  Ana cizim
  * ====================================================================== */
 void Paint(HDC dc, int W, int H) {
+    g_nctl = 0;
     Fill(dc, 0, 0, W, H, C_BG);
     SetBkMode(dc, TRANSPARENT);
 
@@ -296,6 +531,7 @@ void Paint(HDC dc, int W, int H) {
         if (g_dev[i].type == wantType) {
             g_snap[i] = g_dev[i];
             if (isKb) SnapshotKb(i, epoch);
+            else if (g_view) SnapshotJit(i, epoch);
         } else {
             g_snap[i].type = g_dev[i].type;
         }
@@ -306,6 +542,17 @@ void Paint(HDC dc, int W, int H) {
     /* bu sekmede listelenecek cihazlar */
     unsigned char show[MAXDEV];
     for (int i = 0; i < g_nsnap; i++) show[i] = (unsigned char)ShowOnTab(i, wantType);
+
+    /* onceki oturumda kilitlenen cihaz (settings.c): gorundugu anda yeniden kilitle */
+    if (g_pendingLock[g_tab][0]) {
+        for (int i = 0; i < g_nsnap; i++)
+            if (show[i] && _wcsicmp(g_snap[i].path, g_pendingLock[g_tab]) == 0) {
+                g_sel = i;
+                g_locked = 1;
+                g_pendingLock[g_tab][0] = 0;
+                break;
+            }
+    }
 
     /* otomatik secim: son 0.5 sn'de en cok rapor gonderen */
     ULONGLONG now = GetTickCount64();
@@ -370,7 +617,8 @@ void Paint(HDC dc, int W, int H) {
         int tx = x0 + S(190);
         tx = TabButton(dc, &g_rcTab[0], tx, y, Tr(STR_TAB_MOUSE), g_tab == 0) + S(6);
         tx = TabButton(dc, &g_rcTab[1], tx, y, Tr(STR_TAB_KB), isKb) + S(6);
-        TabButton(dc, &g_rcTab[TAB_PAD], tx, y, Tr(STR_TAB_PAD), isPad);
+        tx = TabButton(dc, &g_rcTab[TAB_PAD], tx, y, Tr(STR_TAB_PAD), isPad) + S(18);
+        TabButton(dc, &g_rcSettings, tx, y, Tr(STR_TAB_SETTINGS), g_settingsOpen);
     }
     int bx = x0 + cw;
     Button(dc, &g_rcReset, bx, y, isKb ? Tr(STR_BTN_RESET) : Tr(STR_BTN_RESET_KEY), 0);
@@ -380,6 +628,33 @@ void Paint(HDC dc, int W, int H) {
     if (g_locked) Button(dc, &g_rcAuto, bx, y, Tr(STR_BTN_AUTO), 0);
     else SetRectEmpty(&g_rcAuto);
     y += S(44);
+
+    if (g_settingsOpen) {
+        SetRectEmpty(&g_rcCopy);
+        SetRectEmpty(&g_rcExport);
+        SetRectEmpty(&g_rcLog);
+        SetRectEmpty(&g_rcView);
+        g_nrows = 0;
+        DrawSettingsPage(dc, x0, y, cw, W, H);
+        return;
+    }
+
+    /* ---- eylemler: disa aktar / panoya kopyala (klavye sekmesinde kisayolsuz);
+     *      kayit surerken gosterge (tiklaninca AYARLAR acilir) ---- */
+    {
+        int ay = y - S(4), ax = x0 + cw;
+        SmallButton(dc, &g_rcCopy, ax, ay, isKb ? Tr(STR_BTN_COPY) : Tr(STR_BTN_COPY_KEY), 0);
+        ax = g_rcCopy.left - S(8);
+        SmallButton(dc, &g_rcExport, ax, ay, isKb ? Tr(STR_BTN_EXPORT) : Tr(STR_BTN_EXPORT_KEY), 0);
+        ax = g_rcExport.left - S(8);
+        if (LogIsOn()) {
+            ULONGLONG s = LogElapsedMs() / 1000;
+            swprintf_s(b2, 256, Tr(STR_BTN_LOG_ON_FMT), (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+            SmallButton(dc, &g_rcLog, ax, ay, b2, 1);
+        } else {
+            SetRectEmpty(&g_rcLog);
+        }
+    }
 
     /* ---- cihaz ---- */
     Txt(dc, fLabel, C_DIM, x0, y, cw, S(16),
@@ -547,11 +822,18 @@ void Paint(HDC dc, int W, int H) {
     if (gh < S(120)) gh = S(120);
 
     /* ---- grafik ---- */
-    Txt(dc, fLabel, C_DIM, x0, gy, cw, S(16), isKb ? Tr(STR_G_KB_TITLE) : Tr(STR_G_MOUSE_TITLE),
+    const int jitView = !isKb && g_view;
+    Txt(dc, fLabel, C_DIM, x0, gy, cw, S(16), isKb ? Tr(STR_G_KB_TITLE) : jitView ? Tr(STR_G_JIT_TITLE) : Tr(STR_G_MOUSE_TITLE),
         DT_LEFT | DT_SINGLELINE, S(1));
-    Txt(dc, fSmall, C_DIM, x0, gy - S(2), cw, S(18),
-        isKb ? Tr(STR_G_KB_LEGEND) : Tr(STR_G_MOUSE_LEGEND),
-        DT_RIGHT | DT_SINGLELINE, 0);
+    if (!isKb) {
+        /* gorunum degistirici (J) */
+        SmallButton(dc, &g_rcView, x0 + cw, gy - S(6), jitView ? Tr(STR_BTN_VIEW_RATE) : Tr(STR_BTN_VIEW_JIT), 0);
+        Txt(dc, fSmall, C_DIM, x0, gy - S(2), g_rcView.left - S(12) - x0, S(18),
+            jitView ? Tr(STR_G_JIT_LEGEND) : Tr(STR_G_MOUSE_LEGEND), DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
+    } else {
+        SetRectEmpty(&g_rcView);
+        Txt(dc, fSmall, C_DIM, x0, gy - S(2), cw, S(18), Tr(STR_G_KB_LEGEND), DT_RIGHT | DT_SINGLELINE, 0);
+    }
     gy += S(22);
     gh -= S(22);
     int axisW = S(48);
@@ -559,7 +841,11 @@ void Paint(HDC dc, int W, int H) {
     Fill(dc, px, gy, pw, ph, C_PANEL);
 
     if (isKb) DrawKbHistogram(dc, sd, sd ? g_snapKb[g_sel].iv : NULL, &ks, x0, axisW, px, gy, pw, ph);
-    else {
+    else if (jitView) {
+        MissStats ms;
+        ComputeMissed(sd, &st, isPad, &ms);
+        DrawJitHistogram(dc, sd ? g_sel : -1, &st, &ms, x0, axisW, px, gy, pw, ph);
+    } else {
     static WinRec w[HIST];
     int n = 0;
     if (sd) Chrono(sd, w, &n);
@@ -714,7 +1000,11 @@ void Paint(HDC dc, int W, int H) {
         ? (isKb ? Tr(STR_F_BG_KB) : Tr(STR_F_BG_MOUSE))
         : L"";
     int diagLine = g_diagOn && !isKb;
-    if (diagLine) {
+    int toast = GetTickCount64() < g_toastUntil && g_toast[0];
+    if (toast) {
+        wcscpy_s(b, 512, g_toast);
+        diagLine = 1; /* vurgulu renk */
+    } else if (diagLine) {
         /* giris tanilama (input.c): 8000 Hz'de eksik sayimin nedenini ayirt etmek icin */
         if (!dg.valid) wcscpy_s(b, 512, Tr(STR_DIAG_WAIT));
         else {
@@ -725,11 +1015,11 @@ void Paint(HDC dc, int W, int H) {
                        dg.idleWakes, dg.stray, dg.cpu, dg.cpuKind == 1 ? L" (E-core)" : dg.cpuKind == 2 ? L" (P-core)" : L"");
         }
     } else if (isKb)
-        swprintf_s(b, 512, Tr(STR_F_KB_FMT), bgWarn);
+        swprintf_s(b, 512, (g_ov.on && (g_ov.mask & CAP_K)) ? Tr(STR_F_KB_OV_FMT) : Tr(STR_F_KB_FMT), bgWarn);
     else if (isPad)
         swprintf_s(b, 512, Tr(STR_F_PAD_FMT), bgWarn);
     else
         swprintf_s(b, 512, Tr(STR_F_MOUSE_FMT), bgWarn);
     Txt(dc, fSmall, (bgWarn[0] || diagLine) ? C_TEXT : C_FAINT, x0, fy, cw, footerH - S(6), b,
-        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | (toast ? DT_PATH_ELLIPSIS : DT_END_ELLIPSIS), 0);
 }

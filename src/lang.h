@@ -24,6 +24,60 @@
     X(STR_BTN_PAUSE, L"PAUSE", L"DURAKLAT") \
     X(STR_BTN_PAUSE_KEY, L"PAUSE  (SPACE)", L"DURAKLAT  (BOŞLUK)") \
     X(STR_BTN_AUTO, L"AUTO SELECT", L"OTOMATİK SEÇİM") \
+    X(STR_BTN_COPY, L"COPY", L"KOPYALA") \
+    X(STR_BTN_COPY_KEY, L"COPY  (C)", L"KOPYALA  (C)") \
+    X(STR_BTN_EXPORT, L"EXPORT", L"DIŞA AKTAR") \
+    X(STR_BTN_EXPORT_KEY, L"EXPORT  (E)", L"DIŞA AKTAR  (E)") \
+    X(STR_TAB_SETTINGS, L"SETTINGS", L"AYARLAR") \
+    X(STR_BTN_LOG_ON_FMT, L"●  RECORDING  %d:%02d:%02d", L"●  KAYITTA  %d:%02d:%02d") \
+    X(STR_BTN_VIEW_JIT, L"INTERVALS  (J)", L"ARALIKLAR  (J)") \
+    X(STR_BTN_VIEW_RATE, L"REPORT RATE  (J)", L"RAPOR HIZI  (J)") \
+    /* ---- bildirimler ---- */ \
+    X(STR_TOAST_COPIED, L"Screenshot copied to the clipboard — paste it with Ctrl+V.", L"Ekran görüntüsü panoya kopyalandı — Ctrl+V ile yapıştırın.") \
+    X(STR_TOAST_COPY_FAIL, L"Could not copy to the clipboard.", L"Panoya kopyalanamadı.") \
+    X(STR_TOAST_DIR_FAIL, L"Could not create the output folder or file.", L"Çıktı klasörü veya dosyası oluşturulamadı.") \
+    X(STR_TOAST_LOG_ON_FMT, L"Recording started — it keeps running in the background and while minimized (tray icon). Folder: %s", \
+                            L"Kayıt başladı — pencere arka plandayken ve simge durumundayken de sürer (bildirim alanı simgesi). Klasör: %s") \
+    X(STR_TOAST_OV_ON, L"On-screen panel is on — not visible over exclusive fullscreen games; use borderless window mode.", \
+                       L"Ekran paneli açık — özel tam ekran oyunlarda görünmez; kenarlıksız pencere modunu kullanın.") \
+    /* ---- bildirim alani ---- */ \
+    X(STR_TRAY_TIP_FMT, L"Polling Rate Test — recording %d:%02d:%02d", L"Polling Rate Test — kayıt %d:%02d:%02d") \
+    X(STR_TRAY_BALLOON_TITLE, L"Recording continues in the background", L"Kayıt arka planda sürüyor") \
+    X(STR_TRAY_BALLOON, L"Mouse and gamepad reports are still being written. Windows may throttle input to background apps; those windows are marked background = 1 in the CSV. Right-click this icon to stop.", \
+                        L"Fare ve kumanda raporları yazılmaya devam ediyor. Windows arka plandaki uygulamaların girişini kısıtlayabilir; bu pencereler CSV'de background = 1 olarak işaretlenir. Durdurmak için simgeye sağ tıklayın.") \
+    X(STR_TRAY_SHOW, L"Show window", L"Pencereyi göster") \
+    X(STR_TRAY_STOP, L"Stop recording", L"Kaydı durdur") \
+    /* ---- ayarlar sayfasi ---- */ \
+    X(STR_SET_TITLE, L"Settings", L"Ayarlar") \
+    X(STR_SET_CLOSE, L"CLOSE  (ESC)", L"KAPAT  (ESC)") \
+    X(STR_SET_LOG_SECTION, L"LONG-TERM RECORDING", L"UZUN SÜRELİ KAYIT") \
+    X(STR_SET_LOG_START, L"●  START RECORDING", L"●  KAYDI BAŞLAT") \
+    X(STR_SET_LOG_STOP, L"■  STOP RECORDING", L"■  KAYDI DURDUR") \
+    X(STR_SET_OPEN_FOLDER, L"OPEN FOLDER", L"KLASÖRÜ AÇ") \
+    X(STR_SET_LOG_ON_FMT, L"Recording  ·  %d:%02d:%02d", L"Kayıtta  ·  %d:%02d:%02d") \
+    X(STR_SET_LOG_OFF, L"Not recording  ·  shortcut L on the mouse / gamepad tab", L"Kayıt kapalı  ·  fare / kumanda sekmesinde kısayol: L") \
+    X(STR_SET_LOG_INFO_FMT, L"Mouse and gamepad reports are written as 100 ms windows plus a per-minute summary (mean, p10/p50/p90 Hz) to CSV files in %s. Recording keeps running when the window is in the background or minimized; a tray icon shows while it runs. Windows may throttle input to background apps, so those windows are marked background = 1. While the KEYBOARD tab is open and in front, mouse and gamepad are not captured (to keep the keyboard measurement precise).", \
+                            L"Fare ve kumanda raporları 100 ms pencereler ve dakikalık özet (ortalama, p10/p50/p90 Hz) olarak CSV dosyalarına yazılır: %s. Pencere arka plandayken veya simge durumundayken kayıt sürer; bu sırada bildirim alanında simge görünür. Windows arka plandaki uygulamaların girişini kısıtlayabilir, bu pencereler background = 1 olarak işaretlenir. KLAVYE sekmesi açık ve pencere öndeyken fare ve kumanda dinlenmez (klavye ölçümünün hassasiyeti için).") \
+    X(STR_SET_OV_SECTION, L"ON-SCREEN PANEL", L"EKRAN PANELİ") \
+    X(STR_SET_OV_STATE, L"Panel", L"Panel") \
+    X(STR_SET_ON, L"ON", L"AÇIK") \
+    X(STR_SET_OFF, L"OFF", L"KAPALI") \
+    X(STR_SET_OV_CORNER, L"Corner", L"Köşe") \
+    X(STR_SET_TL, L"TOP LEFT", L"SOL ÜST") \
+    X(STR_SET_TR, L"TOP RIGHT", L"SAĞ ÜST") \
+    X(STR_SET_BL, L"BOTTOM LEFT", L"SOL ALT") \
+    X(STR_SET_BR, L"BOTTOM RIGHT", L"SAĞ ALT") \
+    X(STR_SET_OV_SHOW, L"Show", L"Göster") \
+    X(STR_SET_OV_BG, L"Background", L"Zemin") \
+    X(STR_SET_BG_CLEAR, L"TRANSPARENT", L"ŞEFFAF") \
+    X(STR_SET_BG_DIM, L"SEMI-TRANSPARENT", L"YARI SAYDAM") \
+    X(STR_SET_OV_INFO, L"A small always-on-top panel on the primary screen; clicks pass through it. Mouse and gamepad show reports per second over the last 0.3 s, the keyboard shows key events per second (its polling rate can only be estimated with the palm test on the KEYBOARD tab). While the panel is on, the selected device types are captured regardless of the tab and also in the background; for the keyboard only the event count is used, keys are never read or stored. Windows may throttle input to background apps, so values can read lower while a game is in front. Not visible over exclusive fullscreen games; use borderless window mode.", \
+                       L"Birincil ekranda her zaman üstte duran küçük bir panel; tıklamaları engellemez. Fare ve kumanda son 0,3 sn'deki saniyelik rapor sayısını, klavye saniyedeki tuş olayını gösterir (klavyenin polling hızı yalnızca KLAVYE sekmesindeki avuç testiyle tahmin edilebilir). Panel açıkken seçilen cihaz türleri sekmeden bağımsız ve arka planda da dinlenir; klavyeden yalnızca olay sayısı alınır, hangi tuşa basıldığı okunmaz ve saklanmaz. Windows arka plandaki uygulamaların girişini kısıtlayabilir; oyun öndeyken değerler düşük görünebilir. Özel tam ekran oyunlarda görünmez; kenarlıksız pencere modunu kullanın.") \
+    X(STR_SET_FOOTER, L"Esc: close  ·  Settings are saved automatically when the app closes", L"Esc: kapat  ·  Ayarlar uygulama kapanırken otomatik kaydedilir") \
+    X(STR_OV_KB_FMT, L"%.0f /s", L"%.0f /sn") \
+    X(STR_TOAST_LOG_OFF_FMT, L"Recording stopped and saved: %s", L"Kayıt durdu ve kaydedildi: %s") \
+    X(STR_TOAST_NO_DEVICE, L"No device selected to export.", L"Dışa aktarılacak seçili cihaz yok.") \
+    X(STR_TOAST_EXPORTED_FMT, L"Exported: %s", L"Dışa aktarıldı: %s") \
     /* ---- cihaz basligi ---- */ \
     X(STR_LBL_KB_LOCKED, L"SELECTED KEYBOARD (LOCKED)", L"SEÇİLİ KLAVYE (KİLİTLİ)") \
     X(STR_LBL_KB_DETECTED, L"DETECTED KEYBOARD", L"ALGILANAN KLAVYE") \
@@ -129,6 +183,14 @@
                      L"Veri bekleniyor — avucunuzu harf tuşlarına bastırıp kaldırın") \
     X(STR_G_WAIT_MOUSE, L"Waiting for data — move the mouse", L"Veri bekleniyor — fareyi hareket ettirin") \
     X(STR_G_WAIT_PAD, L"Waiting for data — move the analog sticks", L"Veri bekleniyor — analog çubukları oynatın") \
+    X(STR_G_JIT_TITLE, L"TIME BETWEEN REPORTS  ·  AVERAGE PER READ", L"RAPORLAR ARASI SÜRE  ·  OKUMA BAŞINA ORTALAMA") \
+    X(STR_G_JIT_LEGEND, L"Windows delivers fast input in batches, so values are averaged per read", \
+                        L"Windows hızlı girişi toplu teslim eder; değerler okuma başına ortalamadır") \
+    X(STR_G_JIT_STATS_FMT, L"median %s  ·  p95 %s  ·  p99 %s  ·  σ %s  ·  n = %d", L"medyan %s  ·  p95 %s  ·  p99 %s  ·  σ %s  ·  n = %d") \
+    X(STR_G_JIT_MISSED_FMT, L"Missing reports (estimate, upper bound): ~%.0f  (%s%%)", L"Eksik rapor (tahmini, üst sınır): ~%.0f  (%%%s)") \
+    X(STR_G_JIT_MISSED_NA, L"Missing reports: needs a detected mode (keep moving)", L"Eksik rapor: önce mod tespit edilmeli (hareket ettirmeye devam edin)") \
+    X(STR_G_JIT_OVER_FMT, L"%d samples beyond the axis", L"eksen dışında %d örnek") \
+    X(STR_G_WAIT_JIT, L"Waiting for data — move the mouse / sticks continuously", L"Veri bekleniyor — fareyi / çubukları sürekli hareket ettirin") \
     /* ---- cihaz tablosu ---- */ \
     X(STR_T_KBS, L"DETECTED KEYBOARDS", L"TESPİT EDİLEN KLAVYELER") \
     X(STR_T_MICE, L"DETECTED MICE", L"TESPİT EDİLEN FARELER") \
@@ -149,10 +211,12 @@
                       L"UYARI: Pencere arka planda — Windows arka plandaki uygulamaların fare girişini kısıtlayabilir, test için pencereye tıklayın.     ") \
     X(STR_F_KB_FMT, L"%sKey codes are not recorded, only timing is measured  ·  The keyboard is captured only while this tab is open and the window is in front  ·  Shortcuts are disabled on this tab", \
                     L"%sTuş kodları kaydedilmez, yalnızca zaman ölçülür  ·  Klavye sadece bu sekme açıkken ve pencere öndeyken dinlenir  ·  Bu sekmede kısayollar kapalı") \
-    X(STR_F_MOUSE_FMT, L"%sClick a row to lock the device  ·  Space: pause  ·  R: reset  ·  D: diagnostics  ·  Statistics cover the last 60 s", \
-                       L"%sSatıra tıklayarak cihazı kilitleyin  ·  Boşluk: duraklat  ·  R: sıfırla  ·  D: tanı  ·  İstatistikler son 60 sn") \
-    X(STR_F_PAD_FMT, L"%sClick a row to lock the device  ·  Space: pause  ·  R: reset  ·  D: diagnostics  ·  Only the report count is used; button and stick states are not read", \
-                     L"%sSatıra tıklayarak cihazı kilitleyin  ·  Boşluk: duraklat  ·  R: sıfırla  ·  D: tanı  ·  Yalnızca rapor sayısı kullanılır; tuş ve çubuk durumu okunmaz") \
+    X(STR_F_KB_OV_FMT, L"%sKey codes are not recorded, only timing is measured  ·  Precise measurement only while this tab is open and the window is in front  ·  On-screen panel: key event count is also captured in the background", \
+                       L"%sTuş kodları kaydedilmez, yalnızca zaman ölçülür  ·  Hassas ölçüm yalnızca bu sekme açıkken ve pencere öndeyken  ·  Ekran paneli: tuş olayı sayısı arka planda da alınır") \
+    X(STR_F_MOUSE_FMT, L"%sClick a row to lock the device  ·  Space: pause  ·  R: reset  ·  J: intervals  ·  L: record  ·  E: export  ·  C: copy  ·  D: diagnostics  ·  Statistics cover the last 60 s", \
+                       L"%sSatıra tıklayarak cihazı kilitleyin  ·  Boşluk: duraklat  ·  R: sıfırla  ·  J: aralıklar  ·  L: kayıt  ·  E: dışa aktar  ·  C: kopyala  ·  D: tanı  ·  İstatistikler son 60 sn") \
+    X(STR_F_PAD_FMT, L"%sClick a row to lock the device  ·  Space: pause  ·  R: reset  ·  J · L · E · C  ·  D: diagnostics  ·  Only the report count is used; button and stick states are not read", \
+                     L"%sSatıra tıklayarak cihazı kilitleyin  ·  Boşluk: duraklat  ·  R: sıfırla  ·  J · L · E · C  ·  D: tanı  ·  Yalnızca rapor sayısı kullanılır; tuş ve çubuk durumu okunmaz") \
     X(STR_DIAG_FMT, L"DIAG  ·  %ld pkt/s (batch %ld · single %ld · software %ld)  ·  background %d%%  ·  avg move %s  ·  max batch %ld  ·  idle wakes %ld/s  ·  other msgs %ld  ·  CPU %d%s  ·  D: hide", \
                     L"TANI  ·  %ld paket/sn (toplu %ld · tekil %ld · yazılım %ld)  ·  arka plan %%%d  ·  ort. hareket %s  ·  en büyük yığın %ld  ·  boş uyanma %ld/sn  ·  diğer ileti %ld  ·  CPU %d%s  ·  D: gizle") \
     X(STR_DIAG_WAIT, L"DIAGNOSTICS  ·  collecting…  ·  D: hide", L"TANI  ·  toplanıyor…  ·  D: gizle") \

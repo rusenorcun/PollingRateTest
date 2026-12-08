@@ -335,7 +335,6 @@ void StopDevInfoWorker(void) {
 static LARGE_INTEGER g_qpf, g_winStart;
 static LONGLONG g_lastKbQpc = 0;
 static HWND g_inputHwnd = NULL;
-static int g_curCapTab = -1;
 static int g_wasIdle = 1;      /* bir onceki 100 ms penceresi tamamen hareketsiz miydi */
 static int g_curAny = 0;       /* bu pencerede simdiye kadar en az 1 rapor geldi mi */
 static int g_winLostFg = 0;    /* bu pencere sirasinda pencere arka plana dustu mu */
@@ -434,6 +433,54 @@ static void DisableThreadThrottling(void) {
     pSet(GetCurrentThread(), 3 /* ThreadPowerThrottling */, &st, sizeof st);
 }
 
+/* ---- jitter: okuma basina ortalama rapor araligi ----
+ * Windows 8 kHz'de raporlari toplu teslim eder ve RAWINPUT zaman damgasi tasimaz;
+ * tek tek raporlarin gelis ani olculemez. Olculebilen: bir cihazdan paket getiren
+ * art arda iki okuma arasindaki sure / ikinci okumadaki paket sayisi. Is parcacigi
+ * yetisebildiginde (okuma basina 1-2 paket) bu gercek araliga yakindir.
+ * Sayima (winCount) dokunulmaz; kilitsiz yazilir, arayuz g_cs altinda kopyalar. */
+static int g_jitTouched[MAXDEV];
+static int g_nJitTouched = 0;
+static LONG g_jitEpoch = 0;
+
+static inline void JitMark(int i, int n) {
+    Dev *d = &g_dev[i];
+    if (d->jitPend == 0 && g_nJitTouched < MAXDEV) g_jitTouched[g_nJitTouched++] = i;
+    d->jitPend += n;
+}
+
+static void JitFlush(void) {
+    if (g_nJitTouched == 0) return;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    LONG ep = g_statsEpoch;
+    if (ep != g_jitEpoch) { /* Sifirla: arayuz is parcacigi yerine burada temizlenir (yaris yok) */
+        g_jitEpoch = ep;
+        for (int i = 0; i < g_ndev; i++) {
+            g_dev[i].jitHead = g_dev[i].jitLen = 0;
+            g_dev[i].jitLastQpc = 0;
+        }
+    }
+    for (int k = 0; k < g_nJitTouched; k++) {
+        int i = g_jitTouched[k];
+        Dev *d = &g_dev[i];
+        int n = d->jitPend;
+        d->jitPend = 0;
+        if (n <= 0 || g_paused) { d->jitLastQpc = 0; continue; }
+        if (d->jitLastQpc) {
+            double us = (double)(now.QuadPart - d->jitLastQpc) * 1e6 / (double)g_qpf.QuadPart;
+            if (us < JIT_GAP_US) {
+                g_jitBuf[i].iv[d->jitHead] = (float)(us / n);
+                d->jitHead = (d->jitHead + 1) % JIT_N;
+                if (d->jitLen < JIT_N) d->jitLen++;
+                d->jitSeq++;
+            }
+        }
+        d->jitLastQpc = now.QuadPart;
+    }
+    g_nJitTouched = 0;
+}
+
 /* Hareketsizlikten sonra gelen ilk fare/kumanda paketinde pencere baslangicini
  * paketin gelis anina hizala ki ilk 100 ms penceresi olu bekleme suresiyle bolunmesin. */
 static inline void AlignWindowOnFirstPacket(void) {
@@ -452,9 +499,28 @@ static inline void AlignWindowOnFirstPacket(void) {
 static void ProcessKeyboard(const RAWINPUT *ri) {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    if (!g_kbActive || g_paused) return;
     HANDLE h = ri->header.hDevice;
     if (h == NULL) return;                       /* yazilimsal (SendInput) girisler */
+    if (!g_kbActive) {
+        /* Ekran paneli: yalnizca olay SAYISI (olay/sn). Aralik olculmez, tus kodu yalnizca
+         * otomatik tekrari ayiklamak icin "basili mi" bitine yazilir ve saklanmaz. */
+        const RAWKEYBOARD *k = &ri->data.keyboard;
+        if (k->VKey == 0xFF) return;
+        int i = FindOrAddDevFast(h, RIM_TYPEKEYBOARD);
+        if (i < 0) return;
+        unsigned key = (k->MakeCode & 0xFF) | ((k->Flags & RI_KEY_E0) ? 0x100 : 0);
+        int isBreak = (k->Flags & RI_KEY_BREAK) != 0;
+        EnterCriticalSection(&g_cs);
+        Dev *d = &g_dev[i];
+        unsigned char bit = (unsigned char)(1u << (key & 7));
+        int wasDown = (d->down[key >> 3] & bit) != 0;
+        if (isBreak) d->down[key >> 3] &= (unsigned char)~bit;
+        else d->down[key >> 3] |= bit;
+        if (isBreak || !wasDown) { d->kbWin++; d->lastActive = GetTickCount64(); }
+        LeaveCriticalSection(&g_cs);
+        return;
+    }
+    if (g_paused) return;
     static int lostFocus = 0;
     if (GetForegroundWindow() != g_hwnd) { lostFocus = 1; return; } /* arka planda dinleme yok */
     if (lostFocus) {
@@ -481,6 +547,7 @@ static void ProcessKeyboard(const RAWINPUT *ri) {
     if (isBreak) d->down[key >> 3] &= (unsigned char)~bit;
     else d->down[key >> 3] |= bit;
     if (!isBreak && wasDown) { LeaveCriticalSection(&g_cs); return; } /* otomatik tekrar */
+    d->kbWin++; /* ekran paneli: olay/sn */
     if (d->lastQpc) {
         double dtEvent = (double)(now.QuadPart - d->lastQpc) * 1e6 / (double)g_qpf.QuadPart;
         /* USB donanim sorgulama siniri biliniyorsa (orn. Full-Speed = 1000 Hz -> 1000 us),
@@ -550,28 +617,39 @@ static void RegisterPadUsages(int on) {
     RegisterRawInputDevices(pads, 3, sizeof pads[0]);
 }
 
-/* Yalnizca aktif sekmenin cihaz turunu Raw Input'a kaydet.
- * Boylece 8000 Hz fare testi sirasinda kumanda jiroskop raporlari kuyrugu kirletmez,
- * klavye testi sirasinda da fare hareketleri mikrosaniye olcumunu bozmaz. */
-static void SetActiveCapture(int tab) {
-    if (tab == g_curCapTab) return;
+/* Hangi cihaz turlerinin Raw Input'a kayitli oldugu.
+ *  - Varsayilan: yalnizca aktif sekmenin turu. Boylece 8000 Hz fare testi sirasinda kumanda
+ *    jiroskop raporlari kuyrugu kirletmez, klavye testi sirasinda da fare hareketleri
+ *    mikrosaniye olcumunu bozmaz.
+ *  - Ekran paneli / uzun sureli kayit acikken (g_capExtra) ek turler de dinlenir.
+ *  - Hassas klavye olcumu (tekil ileti yolu, g_kbActive) yalnizca KLAVYE sekmesi acik ve
+ *    pencere ondeyken calisir; o sirada fare ve kumanda dinlenmez (8 kHz fare paketleri
+ *    tekil ileti yolunu bogar). */
+static int g_capTab = -1;      /* son WM_APP_TAB */
+static int g_capMask = 0;      /* su an kayitli turler (CAP_*) */
+static int g_capPrecise = 0;   /* su an hassas klavye modunda mi */
 
-    if (g_curCapTab == 0) RegisterSingleUsage(0x02, 0);
-    else if (g_curCapTab == 1) {
-        InterlockedExchange(&g_kbActive, 0);
-        RegisterSingleUsage(0x06, 0);
+static void ApplyCapture(int mask, int precise) {
+    if (mask == g_capMask && precise == g_capPrecise) return;
+    int removed = g_capMask & ~mask, added = mask & ~g_capMask;
+    int modeChanged = precise != g_capPrecise;
+
+    if (g_capPrecise && !precise) InterlockedExchange(&g_kbActive, 0);
+    if (removed & CAP_M) RegisterSingleUsage(0x02, 0);
+    if (removed & CAP_K) RegisterSingleUsage(0x06, 0);
+    if (removed & CAP_P) RegisterPadUsages(0);
+    if (modeChanged || (removed & CAP_K)) {
+        /* tus basili bitleri ve aralik referanslari bir moddan digerine tasinmaz */
         EnterCriticalSection(&g_cs);
         for (int i = 0; i < g_ndev; i++) {
             memset(g_dev[i].down, 0, sizeof g_dev[i].down);
             g_dev[i].lastQpc = g_dev[i].lastReportQpc = 0;
         }
         LeaveCriticalSection(&g_cs);
-    } else if (g_curCapTab == TAB_PAD) {
-        RegisterPadUsages(0);
     }
 
-    /* Onceki sekmeden kuyrukta kalmis WM_INPUT mesajlarini temizle */
-    if (g_inputHwnd) {
+    /* Kaldirilan turden kuyrukta kalmis WM_INPUT mesajlarini temizle */
+    if (g_inputHwnd && (removed || modeChanged)) {
         MSG drain;
         while (PeekMessageW(&drain, g_inputHwnd, WM_INPUT, WM_INPUT, PM_REMOVE)) {
             if (GET_RAWINPUT_CODE_WPARAM(drain.wParam) == RIM_INPUT)
@@ -579,27 +657,43 @@ static void SetActiveCapture(int tab) {
         }
     }
 
-    for (int i = 0; i < g_ndev; i++) g_dev[i].winCount = 0;
-    g_wasIdle = 1;
-    g_curAny = 0;
-    g_lastKbQpc = 0;
-    QueryPerformanceCounter(&g_winStart);
-    g_winLostFg = (g_hwnd && GetForegroundWindow() != g_hwnd);
-
-    g_curCapTab = tab;
-    if (tab == 0) {
-        RegisterSingleUsage(0x02, 1);
-    } else if (tab == 1) {
-        RegisterSingleUsage(0x06, 1);
-        InterlockedExchange(&g_kbActive, 1);
-    } else if (tab == TAB_PAD) {
-        RegisterPadUsages(1);
+    /* fare / kumanda sayimi degistiyse 100 ms penceresini temiz baslat */
+    if (modeChanged || ((removed | added) & (CAP_M | CAP_P))) {
+        for (int i = 0; i < g_ndev; i++) g_dev[i].winCount = 0;
+        g_wasIdle = 1;
+        g_curAny = 0;
+        g_lastKbQpc = 0;
+        QueryPerformanceCounter(&g_winStart);
+        g_winLostFg = (g_hwnd && GetForegroundWindow() != g_hwnd);
     }
 
-    if (g_devInfoEvt) {
+    if (added & CAP_M) RegisterSingleUsage(0x02, 1);
+    if (added & CAP_K) RegisterSingleUsage(0x06, 1);
+    if (added & CAP_P) RegisterPadUsages(1);
+    if (precise && !g_capPrecise) InterlockedExchange(&g_kbActive, 1);
+    g_capMask = mask;
+    g_capPrecise = precise;
+
+    if (added && g_devInfoEvt) {
         InterlockedExchange(&g_refreshDevs, 1);
         SetEvent(g_devInfoEvt);
     }
+}
+
+static void UpdateCapture(void) {
+    if (g_capTab < 0) { ApplyCapture(0, 0); return; }
+    int fg = g_hwnd && GetForegroundWindow() == g_hwnd;
+    if (g_capTab == 1 && fg) { ApplyCapture(CAP_K, 1); return; }
+    int m = (g_capTab == 0) ? CAP_M : (g_capTab == TAB_PAD) ? CAP_P : 0;
+    ApplyCapture(m | (int)g_capExtra, 0);
+}
+
+/* Giris is parcacigina yollanan denetim iletileri (pencereye degil, is parcacigina). */
+static int HandleThreadMsg(const MSG *msg) {
+    if (msg->hwnd != NULL) return 0;
+    if (msg->message == WM_APP_TAB) { g_capTab = (int)msg->wParam; UpdateCapture(); return 1; }
+    if (msg->message == WM_APP_CAPTURE) { UpdateCapture(); return 1; }
+    return 0;
 }
 
 /* Kumanda: fare gibi yalnizca rapor SAYISI kullanilir. Raporun icerigi
@@ -616,6 +710,7 @@ static void ProcessPad(const RAWINPUT *ri) {
     AlignWindowOnFirstPacket();
     Dev *d = &g_dev[i];
     d->winCount += (int)hid->dwCount;
+    JitMark(i, (int)hid->dwCount);
     if (hid->dwSizeHid > 0) {
         d->padRid = hid->bRawData[0];
         d->padSize = (USHORT)(hid->dwSizeHid > 0xFFFF ? 0xFFFF : hid->dwSizeHid);
@@ -632,6 +727,7 @@ static inline void ProcessRaw(const RAWINPUT *ri) {
     if (i >= 0) {
         AlignWindowOnFirstPacket();
         g_dev[i].winCount++;
+        JitMark(i, 1);
     }
 }
 
@@ -648,6 +744,14 @@ static void Rollover(int force) {
     EnterCriticalSection(&g_cs);
     for (int i = 0; i < g_ndev; i++) {
         Dev *d = &g_dev[i];
+        if (d->type == RIM_TYPEKEYBOARD) {
+            /* ekran paneli icin olay/sn (~0,5 sn ustel ortalama) */
+            float r = (float)(d->kbWin * 1000.0 / el);
+            d->kbRate = d->kbRate * 0.6f + r * 0.4f;
+            if (d->kbRate < 0.05f) d->kbRate = 0;
+            d->kbWin = 0;
+            continue;
+        }
         if (d->type != RIM_TYPEMOUSE && d->type != RIM_PAD) continue;
         int c = d->winCount;
         d->winCount = 0;
@@ -658,6 +762,7 @@ static void Rollover(int force) {
         d->hist[d->head].bg = winBg;
         d->head = (d->head + 1) % HIST;
         if (d->len < HIST) d->len++;
+        d->histSeq++;
         d->total += c;
         d->lastRate = c * 1000.0 / el;
         if (c > 0) d->lastActive = tick;
@@ -683,8 +788,10 @@ static LRESULT CALLBACK InputWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         /* kumanda raporlari (DualSense BT: 78 bayt, birden cok rapor bir arada) icin genis tampon */
         static __declspec(align(8)) BYTE buf[4096];
         UINT sz = sizeof(buf);
-        if (GetRawInputData((HRAWINPUT)l, RID_INPUT, buf, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1)
+        if (GetRawInputData((HRAWINPUT)l, RID_INPUT, buf, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1) {
             ProcessRaw((RAWINPUT *)buf);
+            JitFlush(); /* tekil ileti = tek okuma */
+        }
         if (GET_RAWINPUT_CODE_WPARAM(w) == RIM_INPUT)
             return DefWindowProcW(h, m, w, l);
         return 0;
@@ -736,10 +843,17 @@ DWORD WINAPI InputThread(LPVOID param) {
     if (buf) memset(buf, 0, BUFSZ);
 
     QueryPerformanceCounter(&g_winStart);
-    SetActiveCapture(g_tab);
+    g_capTab = g_tab;
+    UpdateCapture();
+    ULONGLONG lastCapCheck = GetTickCount64();
 
     for (;;) {
         int spinKb = 0;
+        {
+            /* pencere one / arkaya gecti mi (hassas klavye modu) */
+            ULONGLONG t = GetTickCount64();
+            if (t - lastCapCheck >= 100) { lastCapCheck = t; UpdateCapture(); }
+        }
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
         if (g_kbActive && g_lastKbQpc) {
@@ -789,6 +903,7 @@ DWORD WINAPI InputThread(LPVOID param) {
                             ProcessRaw(ri);
                             ri = NEXTRAWINPUTBLOCK(ri);
                         }
+                        JitFlush();
                         Rollover(0);
                     }
                     g_dSrcBuf = 0;
@@ -800,13 +915,13 @@ DWORD WINAPI InputThread(LPVOID param) {
                 }
                 while (PeekMessageW(&msg, NULL, WM_INPUT + 1, 0xFFFF, PM_REMOVE)) {
                     if (msg.message == WM_QUIT) goto done;
-                    if (msg.hwnd == NULL && msg.message == WM_APP_TAB) { SetActiveCapture((int)msg.wParam); continue; }
+                    if (HandleThreadMsg(&msg)) continue;
                     DispatchMessageW(&msg);
                 }
                 if (g_kbActive) break;
                 if ((HIWORD(GetQueueStatus(QS_RAWINPUT)) & QS_RAWINPUT) && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
                     if (msg.message == WM_QUIT) goto done;
-                    if (msg.hwnd == NULL && msg.message == WM_APP_TAB) { SetActiveCapture((int)msg.wParam); continue; }
+                    if (HandleThreadMsg(&msg)) continue;
                     if (msg.message != WM_INPUT) g_strayTotal++;
                     DispatchMessageW(&msg);
                     Rollover(0);
@@ -823,14 +938,15 @@ DWORD WINAPI InputThread(LPVOID param) {
             MSG msg;
             while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
                 if (msg.message == WM_QUIT) goto done;
-                if (msg.hwnd == NULL && msg.message == WM_APP_TAB) { SetActiveCapture((int)msg.wParam); break; }
+                if (HandleThreadMsg(&msg)) break;
                 DispatchMessageW(&msg);
             }
             if (!spinKb) Rollover(0);
         }
     }
 done:
-    SetActiveCapture(-1);
+    g_capTab = -1;
+    UpdateCapture();
     if (buf) VirtualFree(buf, 0, MEM_RELEASE);
     DestroyWindow(hw);
     return 0;

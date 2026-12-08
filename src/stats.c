@@ -322,3 +322,68 @@ void ComputeKb(const Dev *d, const float *iv, KbStats *k) {
     if (hasFloor && !resolvedByGrid && chosen < maxTier && 1e6 / k->mode <= k->floorUs * 1.30)
         k->atFloor = 1;
 }
+
+/* ======================================================================
+ *  Fare / kumanda okuma araligi dagilimi (jitter)
+ *  iv: okuma basina ortalama rapor araligi (us), input.c JitFlush.
+ * ====================================================================== */
+static double Pct(const float *s, int n, double q) {
+    if (n <= 0) return 0;
+    double pos = q * (n - 1);
+    int a = (int)floor(pos);
+    if (a >= n - 1) return s[n - 1];
+    double f = pos - a;
+    return s[a] * (1.0 - f) + s[a + 1] * f;
+}
+
+void ComputeJitter(const float *iv, int n, JitStats *j) {
+    static float s[JIT_N];
+    memset(j, 0, sizeof *j);
+    if (!iv || n <= 0) return;
+    if (n > JIT_N) n = JIT_N;
+    double sum = 0;
+    for (int i = 0; i < n; i++) { s[i] = iv[i]; sum += iv[i]; }
+    qsort(s, n, sizeof(float), CmpF);
+    j->n = n;
+    j->mean = sum / n;
+    double v = 0;
+    for (int i = 0; i < n; i++) { double d = s[i] - j->mean; v += d * d; }
+    j->sd = n > 1 ? sqrt(v / (n - 1)) : 0;
+    j->p1 = Pct(s, n, 0.01);
+    j->p5 = Pct(s, n, 0.05);
+    j->p50 = Pct(s, n, 0.50);
+    j->p95 = Pct(s, n, 0.95);
+    j->p99 = Pct(s, n, 0.99);
+    j->minv = s[0];
+    j->maxv = s[n - 1];
+}
+
+/* ======================================================================
+ *  Eksik rapor tahmini
+ *  Surekli hareket pencerelerinde (ComputeStatsEx ile ayni suzgec) beklenen rapor
+ *  sayisi = tespit edilen mod x pencere suresi. Beklenenden az gelen her pencerenin
+ *  acigi toplanir. Fare yalnizca hareket varken rapor yollar: el yavasladiginda da
+ *  rapor azalir, bu yuzden sonuc bir UST SINIRDIR (gercek kayip bundan az olabilir).
+ * ====================================================================== */
+void ComputeMissed(const Dev *d, const Stats *st, int pad, MissStats *m) {
+    static WinRec w[HIST];
+    int n;
+    memset(m, 0, sizeof *m);
+    if (!d || !st || !st->nominal || st->nSus < 3) return;
+    Chrono(d, w, &n);
+    const int minCnt = pad ? 1 : 4;
+    const double floorRate = 0.5 * st->nominal; /* bundan yavas pencere = el durdu, kayip degil */
+    for (int i = 1; i + 1 < n; i++) {
+        if (!(w[i - 1].cnt >= minCnt && w[i].cnt >= minCnt && w[i + 1].cnt >= minCnt && w[i].ms >= 50.0f)) continue;
+        double rate = w[i].cnt * 1000.0 / w[i].ms;
+        if (rate < floorRate) continue;
+        double exp = st->nominal * w[i].ms / 1000.0;
+        m->expected += exp;
+        m->counted += w[i].cnt;
+        if (w[i].cnt < exp) m->missed += exp - w[i].cnt;
+    }
+    if (m->expected > 0) {
+        m->valid = 1;
+        m->pct = 100.0 * m->missed / m->expected;
+    }
+}

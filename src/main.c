@@ -13,6 +13,7 @@
  */
 #include "app.h"
 #include <dbt.h>
+#include <shellapi.h>
 
 /* ---------- paylasilan durum / shared state ---------- */
 Dev g_dev[MAXDEV];
@@ -46,8 +47,175 @@ static PFN_TimePeriod g_pTimeEndPeriod = NULL;
 int g_diagOn = 0;
 volatile LONG g_uiGen = 0;
 volatile LONG g_statsEpoch = 0;
+JitBuf g_jitBuf[MAXDEV];
+JitBuf g_snapJit[MAXDEV];
+int g_view = 0;
+RECT g_rcCopy, g_rcLog, g_rcExport, g_rcView, g_rcSettings;
+int g_settingsOpen = 0;
+Ctl g_ctl[MAXCTL];
+int g_nctl = 0;
+volatile LONG g_capExtra = 0;
+WCHAR g_toast[512];
+ULONGLONG g_toastUntil = 0;
 static HDEVNOTIFY g_devNotify[3];
 static ULONGLONG g_lastPaintTick = 0;
+
+void ShowToast(const WCHAR *msg) {
+    wcsncpy_s(g_toast, 512, msg, _TRUNCATE);
+    g_toastUntil = GetTickCount64() + 5000;
+    if (g_hwnd) InvalidateRect(g_hwnd, NULL, FALSE);
+}
+
+/* Son cizilen kareyi (cift tampon) panoya bit eslem olarak kopyalar. */
+static void CopyScreenshot(HWND h) {
+    if (!g_memDC || g_memW <= 0 || g_memH <= 0) return;
+    int ok = 0;
+    HDC sdc = GetDC(h);
+    HBITMAP bmp = CreateCompatibleBitmap(sdc, g_memW, g_memH);
+    if (bmp) {
+        HDC cdc = CreateCompatibleDC(sdc);
+        HGDIOBJ old = SelectObject(cdc, bmp);
+        BitBlt(cdc, 0, 0, g_memW, g_memH, g_memDC, 0, 0, SRCCOPY);
+        SelectObject(cdc, old);
+        DeleteDC(cdc);
+        if (OpenClipboard(h)) {
+            EmptyClipboard();
+            if (SetClipboardData(CF_BITMAP, bmp)) { ok = 1; bmp = NULL; } /* sahiplik panoya gecti */
+            CloseClipboard();
+        }
+        if (bmp) DeleteObject(bmp);
+    }
+    ReleaseDC(h, sdc);
+    ShowToast(ok ? Tr(STR_TOAST_COPIED) : Tr(STR_TOAST_COPY_FAIL));
+}
+
+static void ToggleView(void) {
+    g_view = !g_view;
+}
+
+/* Kayit ve ekran paneli icin sekmeden bagimsiz dinlenecek turler. */
+void UpdateCaptureExtra(void) {
+    LONG m = 0;
+    if (LogIsOn()) m |= CAP_M | CAP_P;
+    if (g_ov.on) m |= g_ov.mask;
+    InterlockedExchange(&g_capExtra, m);
+    if (g_inputTid) PostThreadMessageW(g_inputTid, WM_APP_CAPTURE, 0, 0);
+}
+
+/* ======================================================================
+ *  Bildirim alani simgesi: kayit surerken gorunur. Pencere arka plana alininca
+ *  bir kez balon bildirimi gosterir (kayit arka planda suruyor).
+ * ====================================================================== */
+static HICON LoadAppIcon(int cx, int cy);
+typedef BOOL(WINAPI *PFN_NotifyIcon)(DWORD, PNOTIFYICONDATAW);
+static PFN_NotifyIcon g_pNotify = NULL;
+static int g_trayOn = 0, g_trayBalloon = 0;
+static ULONGLONG g_trayTipTick = 0;
+static UINT g_msgTaskbarCreated = 0;
+enum { TRAY_SHOW = 1, TRAY_STOP = 2 };
+
+static void TrayFill(NOTIFYICONDATAW *nd, HWND h) {
+    memset(nd, 0, sizeof *nd);
+    nd->cbSize = sizeof *nd;
+    nd->hWnd = h;
+    nd->uID = 1;
+}
+
+static void TrayTip(HWND h) {
+    NOTIFYICONDATAW nd;
+    TrayFill(&nd, h);
+    nd.uFlags = NIF_TIP;
+    ULONGLONG s = LogElapsedMs() / 1000;
+    swprintf_s(nd.szTip, 128, Tr(STR_TRAY_TIP_FMT), (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+    g_pNotify(NIM_MODIFY, &nd);
+}
+
+static void TrayAdd(HWND h) {
+    if (!g_pNotify) {
+        HMODULE sh = LoadSystemDll(L"shell32.dll");
+        g_pNotify = sh ? (PFN_NotifyIcon)GetProcAddress(sh, "Shell_NotifyIconW") : NULL;
+        if (!g_pNotify) return;
+    }
+    NOTIFYICONDATAW nd;
+    TrayFill(&nd, h);
+    nd.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nd.uCallbackMessage = WM_APP_TRAY;
+    nd.hIcon = LoadAppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+    wcscpy_s(nd.szTip, 128, APP_TITLE);
+    g_trayOn = g_pNotify(NIM_ADD, &nd) ? 1 : 0;
+    if (nd.hIcon) DestroyIcon(nd.hIcon);
+}
+
+static void TrayRemove(HWND h) {
+    if (!g_trayOn || !g_pNotify) return;
+    NOTIFYICONDATAW nd;
+    TrayFill(&nd, h);
+    g_pNotify(NIM_DELETE, &nd);
+    g_trayOn = 0;
+}
+
+static void TrayBalloon(HWND h) {
+    NOTIFYICONDATAW nd;
+    TrayFill(&nd, h);
+    nd.uFlags = NIF_INFO;
+    nd.dwInfoFlags = NIIF_INFO;
+    wcsncpy_s(nd.szInfoTitle, 64, Tr(STR_TRAY_BALLOON_TITLE), _TRUNCATE);
+    wcsncpy_s(nd.szInfo, 256, Tr(STR_TRAY_BALLOON), _TRUNCATE);
+    g_pNotify(NIM_MODIFY, &nd);
+}
+
+static void TrayUpdate(HWND h) {
+    int want = LogIsOn();
+    if (want && !g_trayOn) { TrayAdd(h); g_trayTipTick = 0; }
+    if (!want) { TrayRemove(h); g_trayBalloon = 0; return; }
+    if (!g_trayOn) return;
+    ULONGLONG now = GetTickCount64();
+    if (now - g_trayTipTick >= 1000) { g_trayTipTick = now; TrayTip(h); }
+    int bg = IsIconic(h) || GetForegroundWindow() != h;
+    if (bg && !g_trayBalloon) { g_trayBalloon = 1; TrayBalloon(h); }
+}
+
+static void RestoreMainWindow(HWND h) {
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(h);
+}
+
+static void TrayMenu(HWND h) {
+    HMENU m = CreatePopupMenu();
+    if (!m) return;
+    AppendMenuW(m, MF_STRING, TRAY_SHOW, Tr(STR_TRAY_SHOW));
+    AppendMenuW(m, MF_STRING, TRAY_STOP, Tr(STR_TRAY_STOP));
+    POINT p;
+    GetCursorPos(&p);
+    SetForegroundWindow(h); /* menu disari tiklaninca kapansin diye gerekli */
+    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, 0, h, NULL);
+    DestroyMenu(m);
+    if (cmd == TRAY_SHOW) RestoreMainWindow(h);
+    else if (cmd == TRAY_STOP && LogIsOn()) LogToggle();
+}
+
+/* Ayarlar sayfasindaki denetimler */
+static void HandleCtl(int id) {
+    switch (id) {
+    case CTL_CLOSE: g_settingsOpen = 0; break;
+    case CTL_LOG_TOGGLE: LogToggle(); break;
+    case CTL_OPEN_FOLDER: OpenOutputDir(); break;
+    case CTL_OV_TOGGLE:
+        g_ov.on = !g_ov.on;
+        if (g_ov.on) ShowToast(Tr(STR_TOAST_OV_ON));
+        OverlayApply();
+        break;
+    case CTL_OV_CORNER0: case CTL_OV_CORNER1: case CTL_OV_CORNER2: case CTL_OV_CORNER3:
+        g_ov.corner = id - CTL_OV_CORNER0;
+        OverlayApply();
+        break;
+    case CTL_OV_MOUSE: g_ov.mask ^= CAP_M; OverlayApply(); break;
+    case CTL_OV_KB: g_ov.mask ^= CAP_K; OverlayApply(); break;
+    case CTL_OV_PAD: g_ov.mask ^= CAP_P; OverlayApply(); break;
+    case CTL_OV_BG_CLEAR: g_ov.dimBg = 0; OverlayApply(); break;
+    case CTL_OV_BG_DIM: g_ov.dimBg = 1; OverlayApply(); break;
+    }
+}
 #define UI_IDLE_REPAINT_MS 250 /* veri degismese de en az bu siklikta ciz ("aktif" sonmesi 400 ms) */
 
 /* Fare, klavye ve HID (kumanda) arayuzlerinin takilip cikarilmasini ana pencereye bildirt.
@@ -115,6 +283,7 @@ static void ResetStats(void) {
         g_dev[i].kbEvents = g_dev[i].kbSame = 0;
         g_dev[i].ivHead = g_dev[i].ivLen = 0;
         g_dev[i].lastQpc = g_dev[i].lastReportQpc = 0;
+        g_dev[i].jitHead = g_dev[i].jitLen = 0; /* giris is parcacigi da epoch ile temizler */
     }
     InterlockedIncrement(&g_statsEpoch);
     LeaveCriticalSection(&g_cs);
@@ -139,6 +308,11 @@ static void DarkTitleBar(HWND h) {
 }
 
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (g_msgTaskbarCreated && m == g_msgTaskbarCreated) {
+        /* Explorer yeniden basladi: simgeyi yeniden ekle */
+        if (g_trayOn) { g_trayOn = 0; TrayAdd(h); }
+        return 0;
+    }
     switch (m) {
     case WM_CREATE: {
         HDC dc = GetDC(h);
@@ -147,6 +321,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         MakeFonts();
         SetTimer(h, 1, 33, NULL);
         RegisterDeviceNotifications(h);
+        g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
         return 0;
     }
     case WM_DEVICECHANGE:
@@ -159,6 +334,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         /* Bos durumda 30 FPS cizmek yerine yalnizca veri degistiginde ciz;
          * yine de UI_IDLE_REPAINT_MS'de bir ciz ki zamana bagli durumlar (aktif / odak) guncellensin. */
         static LONG lastGen = -1;
+        LogPump(); /* simge durumunda veya duraklatilmisken de kayit surer */
+        TrayUpdate(h);
+        OverlayTick();
         if (!IsIconic(h) && !g_paused) {
             LONG gen = g_uiGen;
             if (gen != lastGen || GetTickCount64() - g_lastPaintTick >= UI_IDLE_REPAINT_MS) {
@@ -169,8 +347,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_ACTIVATE:
+        /* hassas klavye olcumu yalnizca pencere ondeyken: giris is parcacigi hemen guncellesin */
+        if (g_inputTid) PostThreadMessageW(g_inputTid, WM_APP_CAPTURE, 0, 0);
         InvalidateRect(h, NULL, FALSE);
         break;
+    case WM_APP_TRAY:
+        if (l == WM_LBUTTONUP || l == WM_LBUTTONDBLCLK) RestoreMainWindow(h);
+        else if (l == WM_RBUTTONUP || l == WM_CONTEXTMENU) TrayMenu(h);
+        return 0;
     case WM_MOUSEMOVE:
         /* 8000 Hz imlec hareketinde DefWindowProcW zincirine dusmeyi onle */
         return 0;
@@ -213,18 +397,31 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int tabHit = -1;
         for (int t = 0; t < NTABS; t++)
             if (PtInRect(&g_rcTab[t], p)) { tabHit = t; break; }
-        if (tabHit >= 0) {
+        if (PtInRect(&g_rcSettings, p)) {
+            g_settingsOpen = !g_settingsOpen;
+        } else if (tabHit >= 0) {
+            g_settingsOpen = 0;
             if (tabHit != g_tab) {
                 g_tab = tabHit;
                 /* yalnizca aktif sekmenin cihaz turu dinlenir */
                 PostThreadMessageW(g_inputTid, WM_APP_TAB, g_tab, 0);
             }
+        } else if (g_settingsOpen) {
+            for (int i = 0; i < g_nctl; i++)
+                if (PtInRect(&g_ctl[i].rc, p)) { HandleCtl(g_ctl[i].id); break; }
+            if (PtInRect(&g_rcPause, p)) InterlockedExchange(&g_paused, !g_paused);
+            else if (PtInRect(&g_rcReset, p)) ResetStats();
         } else if (PtInRect(&g_rcPause, p)) InterlockedExchange(&g_paused, !g_paused);
         else if (PtInRect(&g_rcReset, p)) ResetStats();
-        else if (PtInRect(&g_rcAuto, p)) g_locked = 0;
+        else if (PtInRect(&g_rcAuto, p)) { g_locked = 0; g_pendingLock[g_tab][0] = 0; }
+        else if (PtInRect(&g_rcCopy, p)) CopyScreenshot(h);
+        else if (PtInRect(&g_rcLog, p)) g_settingsOpen = 1; /* kayit gostergesi: ayarlari ac */
+        else if (PtInRect(&g_rcExport, p)) ExportNow();
+        else if (PtInRect(&g_rcView, p)) ToggleView();
         else
             for (int i = 0; i < g_nrows; i++)
                 if (PtInRect(&g_rcRows[i], p)) {
+                    g_pendingLock[g_tab][0] = 0; /* kullanici secti: kayitli kilit beklemesi biter */
                     if (g_locked && g_sel == g_rowDev[i]) g_locked = 0;
                     else { g_sel = g_rowDev[i]; g_locked = 1; }
                     break;
@@ -239,21 +436,30 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_tab == 1 && !(m == WM_SYSKEYDOWN && w == VK_F4)) return 0;
         break;
     case WM_KEYDOWN:
+        if (g_settingsOpen && w == VK_ESCAPE) { g_settingsOpen = 0; InvalidateRect(h, NULL, FALSE); return 0; }
         if (g_tab == 1) return 0; /* klavye sekmesinde kisayollar kapali */
         if (w == VK_SPACE) InterlockedExchange(&g_paused, !g_paused);
         else if (w == 'R') ResetStats();
-        else if (w == VK_ESCAPE) g_locked = 0;
+        else if (w == VK_ESCAPE) { g_locked = 0; g_pendingLock[g_tab][0] = 0; }
         else if (w == 'D') g_diagOn = !g_diagOn; /* giris tanilama satiri */
+        else if (w == 'C') CopyScreenshot(h);
+        else if (w == 'L') LogToggle();
+        else if (w == 'E') ExportNow();
+        else if (w == 'J') ToggleView();
         InvalidateRect(h, NULL, FALSE);
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)l;
-        mm->ptMinTrackSize.x = S(1060);
+        mm->ptMinTrackSize.x = S(1100);
         mm->ptMinTrackSize.y = S(700);
         return 0;
     }
     case WM_DESTROY:
         KillTimer(h, 1);
+        SaveSettings(h);
+        LogStop();
+        TrayRemove(h);
+        OverlayDestroy();
         UnregisterDeviceNotifications();
         PostQuitMessage(0);
         return 0;
@@ -288,13 +494,18 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show) {
     DisableProcessThrottling();
     BeginHighResTimer();
     InitializeCriticalSectionAndSpinCount(&g_cs, 4000);
-    InitDevicesSync();
-    StartDevInfoWorker();
-    g_inputThread = CreateThread(NULL, 0, InputThread, NULL, 0, &g_inputTid);
 
     HDC sdc = GetDC(NULL);
     g_dpi = GetDeviceCaps(sdc, LOGPIXELSY);
     ReleaseDC(NULL, sdc);
+    /* son sekme giris is parcacigi baslamadan once secilmeli (yalnizca o tur dinlenir) */
+    SavedPlacement placement;
+    LoadSettings(&placement);
+    UpdateCaptureExtra(); /* panel aciksa ek turler ilk kayitta dinlensin (is parcacigi henuz yok) */
+
+    InitDevicesSync();
+    StartDevInfoWorker();
+    g_inputThread = CreateThread(NULL, 0, InputThread, NULL, 0, &g_inputTid);
 
     g_arrowCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     WNDCLASSEXW wc;
@@ -319,7 +530,15 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show) {
 
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, APP_TITLE, WS_OVERLAPPEDWINDOW, wx, wy, ww, wh, NULL, NULL, hi, NULL);
     DarkTitleBar(g_hwnd);
-    ShowWindow(g_hwnd, show);
+    if (placement.valid) {
+        /* kisayol "simge durumunda baslat" istediyse ona uy, yoksa kayitli durumu kullan */
+        if (show == SW_SHOWMINIMIZED || show == SW_MINIMIZE || show == SW_SHOWMINNOACTIVE)
+            placement.wp.showCmd = (UINT)show;
+        SetWindowPlacement(g_hwnd, &placement.wp);
+    } else {
+        ShowWindow(g_hwnd, show);
+    }
+    if (g_ov.on) OverlayApply();
     UpdateWindow(g_hwnd);
 
     MSG msg;

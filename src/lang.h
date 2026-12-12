@@ -30,16 +30,32 @@
     X(STR_BTN_EXPORT_KEY, L"EXPORT  (E)", L"DIŞA AKTAR  (E)") \
     X(STR_TAB_SETTINGS, L"SETTINGS", L"AYARLAR") \
     X(STR_BTN_LOG_ON_FMT, L"●  RECORDING  %d:%02d:%02d", L"●  KAYITTA  %d:%02d:%02d") \
-    X(STR_BTN_VIEW_JIT, L"INTERVALS  (J)", L"ARALIKLAR  (J)") \
-    X(STR_BTN_VIEW_RATE, L"REPORT RATE  (J)", L"RAPOR HIZI  (J)") \
+    /* ---- grafik gorunum secici ---- */ \
+    X(STR_SEG_RATE, L"REPORT RATE  ·  J", L"RAPOR HIZI  ·  J") \
+    X(STR_SEG_JIT, L"INTERVALS  ·  J", L"ARALIKLAR  ·  J") \
+    X(STR_SEG_TRAIL, L"TRAIL TEST  ·  T", L"İZ TESTİ  ·  T") \
+    X(STR_SEG_KB_HIST, L"INTERVAL HISTOGRAM", L"ARALIK HİSTOGRAMI") \
+    X(STR_SEG_KB_KEYS, L"KEY TEST", L"TUŞ TESTİ") \
+    /* ---- iz testi ---- */ \
+    X(STR_TRAIL_HINT, L"Move the mouse over this area  ·  every report leaves a dot that fades over 2.5 s",                       L"Fareyi bu alanda hareket ettirin  ·  her rapor 2,5 sn'de sönen bir nokta bırakır") \
+    X(STR_TRAIL_STATS_FMT, L"%s reports in the trail  ·  %s Hz  ·  largest step %s counts  ·  jumps %d",                            L"İzde %s rapor  ·  %s Hz  ·  en büyük adım %s sayım  ·  sıçrama %d") \
+    X(STR_TRAIL_LEGEND, L"Even chain = healthy  ·  red = a report that moved over 2.5× the recent average (skipped / merged report or sensor jump)",                         L"Eşit aralıklı zincir = sağlıklı  ·  kırmızı = son ortalamanın 2,5 katından fazla hareket eden rapor (atlanan / birleşen rapor veya sensör sıçraması)") \
+    X(STR_TRAIL_FROZEN, L"FROZEN  ·  Space: resume", L"DONDURULDU  ·  Boşluk: devam") \
+    X(STR_TRAIL_KEYS, L"Space: freeze  ·  R: clear  ·  the trail follows the cursor; jumps are detected from raw sensor counts", L"Boşluk: dondur  ·  R: temizle  ·  iz imlece oturur; sıçramalar ham sensör hareketinden tespit edilir") \
+    /* ---- tus testi ---- */ \
+    X(STR_G_KEYS_LEGEND, L"Green = held  ·  white = pressed and released  ·  red = double press (same key again within 80 ms)",                          L"Yeşil = basılı  ·  beyaz = basılıp bırakıldı  ·  kırmızı = çift basma (aynı tuşa 80 ms içinde tekrar)") \
+    X(STR_KT_SUMMARY_FMT, L"Keys pressed %d / %d  ·  presses %ld  ·  double presses %ld",                           L"Basılan tuş %d / %d  ·  basma %ld  ·  çift basma %ld") \
+    X(STR_KT_RESET, L"RESET KEYS", L"TUŞLARI SIFIRLA") \
+    X(STR_KT_SPACE, L"Space", L"Boşluk") \
+    X(STR_KT_EMPTY, L"Press keys: each key lights up on the layout and the last presses are listed here",                     L"Tuşlara basın: her tuş düzende yanar, son basışlar burada listelenir") \
     /* ---- bildirimler ---- */ \
     X(STR_TOAST_COPIED, L"Screenshot copied to the clipboard — paste it with Ctrl+V.", L"Ekran görüntüsü panoya kopyalandı — Ctrl+V ile yapıştırın.") \
     X(STR_TOAST_COPY_FAIL, L"Could not copy to the clipboard.", L"Panoya kopyalanamadı.") \
     X(STR_TOAST_DIR_FAIL, L"Could not create the output folder or file.", L"Çıktı klasörü veya dosyası oluşturulamadı.") \
     X(STR_TOAST_LOG_ON_FMT, L"Recording started — it keeps running in the background and while minimized (tray icon). Folder: %s", \
                             L"Kayıt başladı — pencere arka plandayken ve simge durumundayken de sürer (bildirim alanı simgesi). Klasör: %s") \
-    X(STR_TOAST_OV_ON, L"On-screen panel is on — not visible over exclusive fullscreen games; use borderless window mode.", \
-                       L"Ekran paneli açık — özel tam ekran oyunlarda görünmez; kenarlıksız pencere modunu kullanın.") \
+    X(STR_TOAST_OV_ON, L"On-screen panel is on — closing the window keeps it running in the tray.", \
+                       L"Ekran paneli açık — pencereyi kapatırsanız bildirim alanında çalışmaya devam eder.") \
     /* ---- bildirim alani ---- */ \
     X(STR_TRAY_TIP_FMT, L"Polling Rate Test — recording %d:%02d:%02d", L"Polling Rate Test — kayıt %d:%02d:%02d") \
     X(STR_TRAY_BALLOON_TITLE, L"Recording continues in the background", L"Kayıt arka planda sürüyor") \
@@ -47,6 +63,33 @@
                         L"Fare ve kumanda raporları yazılmaya devam ediyor. Windows arka plandaki uygulamaların girişini kısıtlayabilir; bu pencereler CSV'de background = 1 olarak işaretlenir. Durdurmak için simgeye sağ tıklayın.") \
     X(STR_TRAY_SHOW, L"Show window", L"Pencereyi göster") \
     X(STR_TRAY_STOP, L"Stop recording", L"Kaydı durdur") \
+    X(STR_TRAY_OV_OFF, L"Turn off on-screen panel", L"Ekran panelini kapat") \
+    X(STR_TRAY_EXIT, L"Exit", L"Çıkış") \
+    X(STR_TRAY_TIP_OV, L"Polling Rate Test — on-screen panel is on", L"Polling Rate Test — ekran paneli açık") \
+    X(STR_TRAY_OV_BALLOON_TITLE, L"Still running in the tray", L"Bildirim alanında çalışmaya devam ediyor") \
+    X(STR_TRAY_OV_BALLOON, L"The on-screen panel stays on and keeps measuring. Click this icon to show the window, right-click it to exit.", \
+                           L"Ekran paneli açık kalır ve ölçmeye devam eder. Pencere için simgeye tıklayın, çıkmak için sağ tıklayın.") \
+    /* ---- Windows 11 arka plan fare kisitlamasi ---- */ \
+    X(STR_THR_DLG_TITLE, L"On-screen panel — background measurement", L"Ekran paneli — arka planda ölçüm") \
+    X(STR_THR_DLG, L"While another window (for example a game) is in front, Windows 11 throttles the mouse reports that background apps receive to about 125 Hz. Because of this the panel reads the mouse too low as soon as this app loses focus.\n\n" \
+                   L"This throttle can be turned off in your user settings (HKEY_CURRENT_USER\\Control Panel\\Mouse, RawMouseThrottleEnabled = 0). No administrator rights are needed and you can undo it at any time on the Settings page. Games and other apps are not affected; the change takes effect after you sign out and back in or restart the PC.\n\n" \
+                   L"Yes: turn the throttle off and open the panel\nNo: open the panel without changing it (mouse values may read low in the background)\nCancel: do not open the panel", \
+                   L"Başka bir pencere (ör. bir oyun) öndeyken Windows 11, arka plandaki uygulamalara gelen fare raporlarını yaklaşık 125 Hz'e düşürür. Bu yüzden panel, bu uygulama odağı kaybettiği anda fare hızını olduğundan düşük gösterir.\n\n" \
+                   L"Bu kısıtlama kullanıcı ayarlarından kapatılabilir (HKEY_CURRENT_USER\\Control Panel\\Mouse, RawMouseThrottleEnabled = 0). Yönetici izni gerekmez ve Ayarlar sayfasından istediğiniz an geri alabilirsiniz. Oyunlar ve diğer uygulamalar etkilenmez; değişiklik oturumu kapatıp açtığınızda veya bilgisayarı yeniden başlattığınızda etkinleşir.\n\n" \
+                   L"Evet: kısıtlamayı kapat ve paneli aç\nHayır: değiştirmeden paneli aç (fare değerleri arka planda düşük görünebilir)\nİptal: paneli açma") \
+    X(STR_THR_WRITE_FAIL, L"Could not change the Windows setting; the panel is open, mouse values may read low in the background.", \
+                          L"Windows ayarı değiştirilemedi; panel açık, fare değerleri arka planda düşük görünebilir.") \
+    X(STR_TOAST_THR_PENDING, L"Background throttle turned off — sign out and back in (or restart) for it to take effect.", \
+                             L"Arka plan kısıtlaması kapatıldı — etkinleşmesi için oturumu kapatıp açın (veya yeniden başlatın).") \
+    X(STR_TOAST_THR_RESTORED, L"Windows default restored — takes effect after you sign out and back in (or restart).", \
+                              L"Windows varsayılanı geri yüklendi — oturumu kapatıp açınca (veya yeniden başlatınca) etkinleşir.") \
+    X(STR_SET_THR_ROW, L"Windows limit", L"Windows sınırı") \
+    X(STR_SET_THR_OFF_BTN, L"FULL RATE IN BACKGROUND", L"ARKA PLANDA TAM HIZ") \
+    X(STR_SET_THR_ON_BTN, L"WINDOWS DEFAULT", L"WINDOWS VARSAYILANI") \
+    X(STR_SET_THR_ST_OFF, L"Off — the mouse is measured at full rate in the background too", L"Kapalı — fare arka planda da tam hızda ölçülür") \
+    X(STR_SET_THR_ST_ON, L"On — the mouse drops to ~125 Hz while another window is in front", L"Açık — başka pencere öndeyken fare ~125 Hz'e düşer") \
+    X(STR_SET_THR_ST_PEND_OFF, L"Turned off — sign out and back in (or restart) to apply", L"Kapatıldı — uygulamak için oturumu kapatıp açın (veya yeniden başlatın)") \
+    X(STR_SET_THR_ST_PEND_ON, L"Restored — still off until you sign out and back in", L"Geri alındı — oturumu kapatıp açana kadar kapalı kalır") \
     /* ---- ayarlar sayfasi ---- */ \
     X(STR_SET_TITLE, L"Settings", L"Ayarlar") \
     X(STR_SET_CLOSE, L"CLOSE  (ESC)", L"KAPAT  (ESC)") \
@@ -71,8 +114,8 @@
     X(STR_SET_OV_BG, L"Background", L"Zemin") \
     X(STR_SET_BG_CLEAR, L"TRANSPARENT", L"ŞEFFAF") \
     X(STR_SET_BG_DIM, L"SEMI-TRANSPARENT", L"YARI SAYDAM") \
-    X(STR_SET_OV_INFO, L"A small always-on-top panel on the primary screen; clicks pass through it. Mouse and gamepad show reports per second over the last 0.3 s, the keyboard shows key events per second (its polling rate can only be estimated with the palm test on the KEYBOARD tab). While the panel is on, the selected device types are captured regardless of the tab and also in the background; for the keyboard only the event count is used, keys are never read or stored. Windows may throttle input to background apps, so values can read lower while a game is in front. Not visible over exclusive fullscreen games; use borderless window mode.", \
-                       L"Birincil ekranda her zaman üstte duran küçük bir panel; tıklamaları engellemez. Fare ve kumanda son 0,3 sn'deki saniyelik rapor sayısını, klavye saniyedeki tuş olayını gösterir (klavyenin polling hızı yalnızca KLAVYE sekmesindeki avuç testiyle tahmin edilebilir). Panel açıkken seçilen cihaz türleri sekmeden bağımsız ve arka planda da dinlenir; klavyeden yalnızca olay sayısı alınır, hangi tuşa basıldığı okunmaz ve saklanmaz. Windows arka plandaki uygulamaların girişini kısıtlayabilir; oyun öndeyken değerler düşük görünebilir. Özel tam ekran oyunlarda görünmez; kenarlıksız pencere modunu kullanın.") \
+    X(STR_SET_OV_INFO, L"A small always-on-top panel on the primary screen; clicks pass through it. Mouse and gamepad show reports per second over the last 0.3 s, the keyboard shows key events per second (its polling rate can only be estimated with the palm test on the KEYBOARD tab). While the panel is on, the selected device types are captured regardless of the tab and also in the background; for the keyboard only the event count is used, keys are never read or stored. Closing the window while the panel is on keeps the app running in the tray. Turn off the Windows limit above to measure the mouse at full rate while a game is in front. The panel stays on top of borderless and most fullscreen games (DirectX 11/12 with fullscreen optimizations); only legacy exclusive fullscreen hides it, the measurement itself keeps running.", \
+                       L"Birincil ekranda her zaman üstte duran küçük bir panel; tıklamaları engellemez. Fare ve kumanda son 0,3 sn'deki saniyelik rapor sayısını, klavye saniyedeki tuş olayını gösterir (klavyenin polling hızı yalnızca KLAVYE sekmesindeki avuç testiyle tahmin edilebilir). Panel açıkken seçilen cihaz türleri sekmeden bağımsız ve arka planda da dinlenir; klavyeden yalnızca olay sayısı alınır, hangi tuşa basıldığı okunmaz ve saklanmaz. Panel açıkken pencereyi kapatmak uygulamayı bildirim alanına küçültür. Oyun öndeyken fareyi tam hızda ölçmek için yukarıdaki Windows sınırını kapatın. Panel kenarlıksız ve çoğu tam ekran oyunun (tam ekran iyileştirmeli DirectX 11/12) üstünde kalır; yalnızca eski özel tam ekran modu paneli gizler, ölçüm yine sürer.") \
     X(STR_SET_FOOTER, L"Esc: close  ·  Settings are saved automatically when the app closes", L"Esc: kapat  ·  Ayarlar uygulama kapanırken otomatik kaydedilir") \
     X(STR_OV_KB_FMT, L"%.0f /s", L"%.0f /sn") \
     X(STR_TOAST_LOG_OFF_FMT, L"Recording stopped and saved: %s", L"Kayıt durdu ve kaydedildi: %s") \
@@ -87,7 +130,7 @@
     X(STR_LBL_PAD_DETECTED, L"DETECTED GAMEPAD", L"ALGILANAN KUMANDA") \
     X(STR_PAD_REPORT_FMT, L"%s  ·  report 0x%02X, %d bytes", L"%s  ·  rapor 0x%02X, %d bayt") \
     X(STR_NO_IDS, L"No VID / PID", L"VID / PID yok") \
-    X(STR_KEYS_NOT_LOGGED, L"key codes are not recorded", L"tuş kodları kaydedilmez") \
+    X(STR_KEYS_NOT_LOGGED, L"key codes are only shown in the key test, never saved", L"tuş kodları yalnızca tuş testinde gösterilir, kaydedilmez") \
     X(STR_BUTTONS_FMT, L"%d buttons", L"%d tuş") \
     X(STR_BUTTONS_UNKNOWN, L"buttons ?", L"tuş sayısı ?") \
     X(STR_CONN_USBMAX_FMT, L"%s (%s, up to %d Hz)", L"%s (%s, en fazla %d Hz)") \
@@ -209,12 +252,12 @@
                    L"Pencere arka planda — klavye ölçümü DURDU (arka planda tuş dinlenmez). Devam için pencereye tıklayın.     ") \
     X(STR_F_BG_MOUSE, L"WARNING: Window is in the background — Windows may throttle mouse input to background apps, click the window to test.     ", \
                       L"UYARI: Pencere arka planda — Windows arka plandaki uygulamaların fare girişini kısıtlayabilir, test için pencereye tıklayın.     ") \
-    X(STR_F_KB_FMT, L"%sKey codes are not recorded, only timing is measured  ·  The keyboard is captured only while this tab is open and the window is in front  ·  Shortcuts are disabled on this tab", \
-                    L"%sTuş kodları kaydedilmez, yalnızca zaman ölçülür  ·  Klavye sadece bu sekme açıkken ve pencere öndeyken dinlenir  ·  Bu sekmede kısayollar kapalı") \
-    X(STR_F_KB_OV_FMT, L"%sKey codes are not recorded, only timing is measured  ·  Precise measurement only while this tab is open and the window is in front  ·  On-screen panel: key event count is also captured in the background", \
-                       L"%sTuş kodları kaydedilmez, yalnızca zaman ölçülür  ·  Hassas ölçüm yalnızca bu sekme açıkken ve pencere öndeyken  ·  Ekran paneli: tuş olayı sayısı arka planda da alınır") \
-    X(STR_F_MOUSE_FMT, L"%sClick a row to lock the device  ·  Space: pause  ·  R: reset  ·  J: intervals  ·  L: record  ·  E: export  ·  C: copy  ·  D: diagnostics  ·  Statistics cover the last 60 s", \
-                       L"%sSatıra tıklayarak cihazı kilitleyin  ·  Boşluk: duraklat  ·  R: sıfırla  ·  J: aralıklar  ·  L: kayıt  ·  E: dışa aktar  ·  C: kopyala  ·  D: tanı  ·  İstatistikler son 60 sn") \
+    X(STR_F_KB_FMT, L"%sKey codes are never saved (the key test only shows them on screen)  ·  The keyboard is captured only while this tab is open and the window is in front  ·  Shortcuts are disabled on this tab", \
+                    L"%sTuş kodları kaydedilmez (tuş testi yalnızca ekranda gösterir)  ·  Klavye sadece bu sekme açıkken ve pencere öndeyken dinlenir  ·  Bu sekmede kısayollar kapalı") \
+    X(STR_F_KB_OV_FMT, L"%sKey codes are never saved (the key test only shows them on screen)  ·  Precise measurement only while this tab is open and the window is in front  ·  On-screen panel: key event count is also captured in the background", \
+                       L"%sTuş kodları kaydedilmez (tuş testi yalnızca ekranda gösterir)  ·  Hassas ölçüm yalnızca bu sekme açıkken ve pencere öndeyken  ·  Ekran paneli: tuş olayı sayısı arka planda da alınır") \
+    X(STR_F_MOUSE_FMT, L"%sClick a row to lock the device  ·  Space: pause  ·  R: reset  ·  J: intervals  ·  T: trail test  ·  L: record  ·  E: export  ·  C: copy  ·  D: diagnostics  ·  Statistics cover the last 60 s", \
+                       L"%sSatıra tıklayarak cihazı kilitleyin  ·  Boşluk: duraklat  ·  R: sıfırla  ·  J: aralıklar  ·  T: iz testi  ·  L: kayıt  ·  E: dışa aktar  ·  C: kopyala  ·  D: tanı  ·  İstatistikler son 60 sn") \
     X(STR_F_PAD_FMT, L"%sClick a row to lock the device  ·  Space: pause  ·  R: reset  ·  J · L · E · C  ·  D: diagnostics  ·  Only the report count is used; button and stick states are not read", \
                      L"%sSatıra tıklayarak cihazı kilitleyin  ·  Boşluk: duraklat  ·  R: sıfırla  ·  J · L · E · C  ·  D: tanı  ·  Yalnızca rapor sayısı kullanılır; tuş ve çubuk durumu okunmaz") \
     X(STR_DIAG_FMT, L"DIAG  ·  %ld pkt/s (batch %ld · single %ld · software %ld)  ·  background %d%%  ·  avg move %s  ·  max batch %ld  ·  idle wakes %ld/s  ·  other msgs %ld  ·  CPU %d%s  ·  D: hide", \

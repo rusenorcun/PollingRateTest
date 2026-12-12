@@ -531,6 +531,7 @@ static void ProcessKeyboard(const RAWINPUT *ri) {
             memset(g_dev[j].down, 0, sizeof g_dev[j].down);
             g_dev[j].lastQpc = g_dev[j].lastReportQpc = 0;
         }
+        KeyTestReleaseAll();
         LeaveCriticalSection(&g_cs);
     }
     const RAWKEYBOARD *k = &ri->data.keyboard;
@@ -541,6 +542,7 @@ static void ProcessKeyboard(const RAWINPUT *ri) {
     unsigned key = (k->MakeCode & 0xFF) | ((k->Flags & RI_KEY_E0) ? 0x100 : 0);
     int isBreak = (k->Flags & RI_KEY_BREAK) != 0;
     EnterCriticalSection(&g_cs);
+    KeyTestEvent(k, now.QuadPart, g_qpf.QuadPart); /* tus testi (yalnizca bellekte, ekranda) */
     Dev *d = &g_dev[i];
     unsigned char bit = (unsigned char)(1u << (key & 7));
     int wasDown = (d->down[key >> 3] & bit) != 0;
@@ -645,6 +647,7 @@ static void ApplyCapture(int mask, int precise) {
             memset(g_dev[i].down, 0, sizeof g_dev[i].down);
             g_dev[i].lastQpc = g_dev[i].lastReportQpc = 0;
         }
+        KeyTestReleaseAll();
         LeaveCriticalSection(&g_cs);
     }
 
@@ -728,6 +731,10 @@ static inline void ProcessRaw(const RAWINPUT *ri) {
         AlignWindowOnFirstPacket();
         g_dev[i].winCount++;
         JitMark(i, 1);
+        /* iz testi: hareket iceren her goreli rapor (tus / tekerlek raporlari haric) */
+        if (g_trailOn && !(ri->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
+            (ri->data.mouse.lLastX | ri->data.mouse.lLastY))
+            TrailPush(ri->data.mouse.lLastX, ri->data.mouse.lLastY);
     }
 }
 

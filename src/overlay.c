@@ -19,12 +19,38 @@ static HWND g_ovWnd = NULL;
 static HFONT g_ovLabelFont = NULL, g_ovValueFont = NULL;
 static WCHAR g_ovLastText[256];
 static int g_ovLastCorner = -1, g_ovLastDim = -1;
-static ULONGLONG g_ovLastTick = 0, g_ovLastTop = 0;
+static ULONGLONG g_ovLastTick = 0, g_ovLastTop = 0, g_ovTopBurstUntil = 0;
+static HWINEVENTHOOK g_ovFgHook = NULL;
+#define OV_TIMER_ID 1
+#define OV_TIMER_MS 100
+
+static void BringToTop(void) {
+    if (g_ovWnd)
+        SetWindowPos(g_ovWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
+/* On plan penceresi degisti (oyun acildi, tam ekrana gecti, alt-tab): paneli hemen ve
+ * ardindan ~2 sn boyunca sik araliklarla en uste al. Oyunlar pencerelerini genellikle
+ * one geldikten sonra WS_EX_TOPMOST yapar / yeniden boyutlandirir; tek seferlik one alma
+ * bunun altinda kalabilir. Bu geri cagri ayni is parcaciginin ileti dongusunde calisir. */
+static void CALLBACK OnForegroundChange(HWINEVENTHOOK hk, DWORD ev, HWND hw, LONG obj, LONG child, DWORD tid, DWORD t) {
+    (void)hk; (void)ev; (void)hw; (void)obj; (void)child; (void)tid; (void)t;
+    if (!g_ov.on || !g_ovWnd) return;
+    BringToTop();
+    g_ovTopBurstUntil = GetTickCount64() + 2000;
+}
 
 static LRESULT CALLBACK OverlayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_NCHITTEST) return HTTRANSPARENT;
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (m == WM_CLOSE) return 0; /* panel yalnizca Ayarlar'dan kapatilir; disaridan gelen kapatma yok sayilir */
+    if (m == WM_TIMER && w == OV_TIMER_ID) { OverlayTick(); return 0; }
+    if (m == WM_DISPLAYCHANGE || m == WM_SETTINGCHANGE) {
+        /* cozunurluk (tam ekran oyunun mod degisimi) veya gorev cubugu degisti: konumu yeniden hesapla */
+        g_ovLastCorner = -1;
+        if (g_ov.on) PostMessageW(h, WM_TIMER, OV_TIMER_ID, 0);
+        g_ovLastTick = 0;
+    }
     return DefWindowProcW(h, m, w, l);
 }
 
@@ -53,7 +79,20 @@ static int EnsureWindow(void) {
     return 1;
 }
 
+static void SetLive(int on) {
+    if (on) {
+        SetTimer(g_ovWnd, OV_TIMER_ID, OV_TIMER_MS, NULL);
+        if (!g_ovFgHook)
+            g_ovFgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, OnForegroundChange, 0, 0,
+                                         WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    } else {
+        if (g_ovWnd) KillTimer(g_ovWnd, OV_TIMER_ID);
+        if (g_ovFgHook) { UnhookWinEvent(g_ovFgHook); g_ovFgHook = NULL; }
+    }
+}
+
 void OverlayDestroy(void) {
+    SetLive(0);
     if (g_ovWnd) { DestroyWindow(g_ovWnd); g_ovWnd = NULL; }
     if (g_ovLabelFont) { DeleteObject(g_ovLabelFont); g_ovLabelFont = NULL; }
     if (g_ovValueFont) { DeleteObject(g_ovValueFont); g_ovValueFont = NULL; }
@@ -240,11 +279,14 @@ static void Refresh(int force) {
 void OverlayApply(void) {
     UpdateCaptureExtra();
     if (!g_ov.on) {
+        SetLive(0);
         if (g_ovWnd) ShowWindow(g_ovWnd, SW_HIDE);
         return;
     }
     if (!EnsureWindow()) return;
+    SetLive(1);
     Refresh(1);
+    BringToTop();
 }
 
 void OverlayTick(void) {
@@ -253,9 +295,10 @@ void OverlayTick(void) {
     if (now - g_ovLastTick < 200) return; /* 5 kez/sn yeterli; gozle okunabilir kalir */
     g_ovLastTick = now;
     Refresh(0);
-    /* tam ekran pencereli oyunlar one gectiginde ustte kalmak icin ara sira yeniden one al */
-    if (now - g_ovLastTop >= 2000) {
+    /* tam ekran / kenarliksiz oyunlar ve baska "her zaman ustte" pencereler one gectiginde
+     * ustte kalmak icin yeniden one al: on plan degisiminden sonra 2 sn sik, sonra 1 sn'de bir */
+    if (now < g_ovTopBurstUntil || now - g_ovLastTop >= 1000) {
         g_ovLastTop = now;
-        SetWindowPos(g_ovWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        BringToTop();
     }
 }

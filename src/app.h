@@ -210,7 +210,7 @@ extern volatile LONG g_uiGen;
 extern volatile LONG g_statsEpoch;
 extern JitBuf g_jitBuf[MAXDEV];
 extern JitBuf g_snapJit[MAXDEV];
-extern int g_view;                 /* fare / kumanda grafigi: 0 = rapor hizi, 1 = aralik dagilimi */
+extern int g_view;                 /* fare / kumanda grafigi: 0 = rapor hizi, 1 = aralik dagilimi, 2 = iz testi (yalnizca fare) */
 extern RECT g_rcCopy, g_rcLog, g_rcExport, g_rcView, g_rcSettings;
 extern int g_settingsOpen;         /* AYARLAR sayfasi acik mi */
 
@@ -218,7 +218,8 @@ extern int g_settingsOpen;         /* AYARLAR sayfasi acik mi */
 enum {
     CTL_NONE = 0, CTL_CLOSE, CTL_LOG_TOGGLE, CTL_OPEN_FOLDER,
     CTL_OV_TOGGLE, CTL_OV_CORNER0, CTL_OV_CORNER1, CTL_OV_CORNER2, CTL_OV_CORNER3,
-    CTL_OV_MOUSE, CTL_OV_KB, CTL_OV_PAD, CTL_OV_BG_CLEAR, CTL_OV_BG_DIM
+    CTL_OV_MOUSE, CTL_OV_KB, CTL_OV_PAD, CTL_OV_BG_CLEAR, CTL_OV_BG_DIM,
+    CTL_THR_OFF, CTL_THR_ON
 };
 #define MAXCTL 32
 typedef struct { RECT rc; int id; } Ctl;
@@ -286,6 +287,8 @@ typedef struct {
 extern WCHAR g_pendingLock[NTABS][600]; /* acilista kilitlenecek cihaz yolu (cihaz gorunene kadar bekler) */
 void LoadSettings(SavedPlacement *pl);
 void SaveSettings(HWND h);
+ULONGLONG SettingsGetU64(const WCHAR *sec, const WCHAR *key);           /* yoksa 0 */
+void SettingsSetU64(const WCHAR *sec, const WCHAR *key, ULONGLONG v);  /* hemen yazar */
 
 /* logger.c: uzun sureli kayit ve disa aktarma */
 int  LogIsOn(void);
@@ -302,6 +305,53 @@ const WCHAR *LogDir(void);         /* son kayit klasoru (bos olabilir) */
 void OverlayApply(void);           /* g_ov degisti: pencereyi ac / kapat / tasi */
 void OverlayTick(void);            /* arayuz zamanlayicisindan: degerleri yenile */
 void OverlayDestroy(void);
+
+/* throttle.c: Windows 11 arka plan fare kisitlamasi (arka plandaki ham giris dinleyicileri ~125 Hz).
+ * HKCU\Control Panel\Mouse\RawMouseThrottleEnabled; Windows oturum acilisinda okur. */
+enum { THR_NA = 0, THR_OFF, THR_ON, THR_PENDING_OFF, THR_PENDING_ON };
+int  ThrottleState(void);          /* THR_*; ~1 sn onbellekli. THR_NA: Windows 10 ve oncesi */
+int  ThrottleLimitsNow(void);      /* su an arka planda fare kisitli mi (THR_ON / THR_PENDING_OFF) */
+int  ThrottleSetDisabled(int off); /* 1 = kisitlamayi kapat, 0 = Windows varsayilanina don; basari */
+int  ThrottleConfirm(HWND owner);  /* paneli acarken: bilgilendir + onay. 0 = kullanici vazgecti */
+
+/* trail.c: iz testi (fare sekmesi, gorunum 2 / 'T'): her rapor imlecin arkasinda bir nokta */
+#define TRAIL_MS 2500
+extern volatile LONG g_trailOn;
+extern RECT g_rcTrailCanvas;       /* iz tuvali (ui.c doldurur; bos = iz gorunumu kapali) */
+void TrailPush(LONG dx, LONG dy);  /* giris is parcacigi */
+void TrailSetOn(int on);           /* arayuz is parcacigi */
+void TrailRender(HDC dc, int x, int y, int w, int h);
+
+/* keytest.c: klavye tus testi (klavye sekmesi, gorunum 1). Tus kodlari yalnizca bellekte
+ * tutulur ve ekranda gosterilir; hicbir dosyaya yazilmaz. g_cs altinda okunur / yazilir. */
+#define KT_KEYS 512                /* tarama kodu | (E0 ? 0x100 : 0) */
+#define KT_EV 48                   /* ust seritte gosterilen son basislar */
+#define KT_DBL_MS 80.0             /* ayni tusa bundan kisa surede ikinci basis = cift basma */
+typedef struct {
+    unsigned short key;
+    unsigned char dbl;
+    float gapMs;                   /* ayni tusun onceki basisindan bu yana (ms), < 0 = ilk basis */
+} KtEvent;
+typedef struct {
+    unsigned char down[KT_KEYS];   /* su an basili */
+    unsigned char used[KT_KEYS];   /* en az bir kez basildi */
+    unsigned short presses[KT_KEYS];
+    unsigned short dbl[KT_KEYS];   /* cift basma sayisi */
+    LONGLONG lastDown[KT_KEYS];
+    KtEvent ev[KT_EV];
+    int evHead, evLen;
+    long total, totalDbl;
+} KeyTest;
+extern KeyTest g_kt;
+extern int g_kbView;               /* klavye grafigi: 0 = histogram, 1 = tus testi */
+extern RECT g_rcKtReset;
+void KeyTestEvent(const RAWKEYBOARD *k, LONGLONG qpc, LONGLONG qpf); /* giris is parcacigi, g_cs altinda */
+void KeyTestReleaseAll(void);      /* g_cs altinda: odak kaybinda basili tuslari birak */
+void KeyTestReset(void);           /* g_cs altinda */
+void KeyTestDraw(HDC dc, const KeyTest *kt, int x, int y, int w, int h, RECT *rcReset);
+
+/* grafik basligindaki gorunum secici dugmeleri (sekmeye gore 2 veya 3 adet) */
+extern RECT g_rcSeg[3];
 
 /* main.c: kayit ve panel degisince giris is parcacigina bildir */
 void UpdateCaptureExtra(void);

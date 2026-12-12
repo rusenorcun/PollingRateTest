@@ -28,6 +28,20 @@ static void WriteInt(const WCHAR *ini, const WCHAR *sec, const WCHAR *key, int v
     WritePrivateProfileStringW(sec, key, t, ini);
 }
 
+ULONGLONG SettingsGetU64(const WCHAR *sec, const WCHAR *key) {
+    WCHAR ini[MAX_PATH], t[32];
+    if (!SettingsPath(ini, MAX_PATH)) return 0;
+    GetPrivateProfileStringW(sec, key, L"", t, 32, ini);
+    return t[0] ? _wcstoui64(t, NULL, 10) : 0;
+}
+
+void SettingsSetU64(const WCHAR *sec, const WCHAR *key, ULONGLONG v) {
+    WCHAR ini[MAX_PATH], t[32];
+    if (!SettingsPath(ini, MAX_PATH)) return;
+    swprintf_s(t, 32, L"%llu", v);
+    WritePrivateProfileStringW(sec, key, t, ini);
+}
+
 void LoadSettings(SavedPlacement *pl) {
     memset(pl, 0, sizeof *pl);
     memset(g_pendingLock, 0, sizeof g_pendingLock);
@@ -38,7 +52,9 @@ void LoadSettings(SavedPlacement *pl) {
     int tab = ReadInt(ini, L"ui", L"tab", 0);
     if (tab >= 0 && tab < NTABS) g_tab = tab;
     g_diagOn = ReadInt(ini, L"ui", L"diag", 0) ? 1 : 0;
-    g_view = ReadInt(ini, L"ui", L"view", 0) ? 1 : 0;
+    g_view = ReadInt(ini, L"ui", L"view", 0);
+    if (g_view < 0 || g_view > 2) g_view = 0;
+    g_kbView = ReadInt(ini, L"ui", L"kbview", 0) ? 1 : 0;
     g_ov.on = ReadInt(ini, L"overlay", L"on", 0) ? 1 : 0;
     g_ov.corner = ReadInt(ini, L"overlay", L"corner", 1) & 3;
     g_ov.mask = ReadInt(ini, L"overlay", L"show", CAP_M | CAP_K | CAP_P) & (CAP_M | CAP_K | CAP_P);
@@ -72,6 +88,7 @@ void SaveSettings(HWND h) {
     WriteInt(ini, L"ui", L"tab", g_tab);
     WriteInt(ini, L"ui", L"diag", g_diagOn);
     WriteInt(ini, L"ui", L"view", g_view);
+    WriteInt(ini, L"ui", L"kbview", g_kbView);
     WriteInt(ini, L"overlay", L"on", g_ov.on);
     WriteInt(ini, L"overlay", L"corner", g_ov.corner);
     WriteInt(ini, L"overlay", L"show", g_ov.mask);

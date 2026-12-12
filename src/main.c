@@ -50,7 +50,9 @@ volatile LONG g_statsEpoch = 0;
 JitBuf g_jitBuf[MAXDEV];
 JitBuf g_snapJit[MAXDEV];
 int g_view = 0;
-RECT g_rcCopy, g_rcLog, g_rcExport, g_rcView, g_rcSettings;
+RECT g_rcCopy, g_rcLog, g_rcExport, g_rcSettings;
+RECT g_rcSeg[3], g_rcTrailCanvas, g_rcKtReset;
+int g_kbView = 0;
 int g_settingsOpen = 0;
 Ctl g_ctl[MAXCTL];
 int g_nctl = 0;
@@ -89,8 +91,43 @@ static void CopyScreenshot(HWND h) {
     ShowToast(ok ? Tr(STR_TOAST_COPIED) : Tr(STR_TOAST_COPY_FAIL));
 }
 
+/* J: rapor hizi <-> araliklar (iz testinden J ile rapor hizina donulur) */
 static void ToggleView(void) {
-    g_view = !g_view;
+    g_view = (g_view == 0) ? 1 : 0;
+}
+
+/* T: iz testi <-> rapor hizi (yalnizca fare sekmesi) */
+static void ToggleTrail(void) {
+    g_view = (g_view == 2) ? 0 : 2;
+}
+
+/* Iz testi gorunur mu: fare sekmesi, iz gorunumu, ayarlar kapali. */
+static int TrailVisible(HWND h) {
+    return g_tab == 0 && g_view == 2 && !g_settingsOpen && !IsIconic(h) && IsWindowVisible(h);
+}
+
+/* Iz gorunumu acikken giris is parcacigi raporlari iz tamponuna yazar ve ~100 FPS'lik
+ * ikinci zamanlayici yalnizca iz tuvalini yeniden cizer (sayfanin geri kalani 30 FPS). */
+static void SyncTrail(HWND h) {
+    static int timerOn = 0;
+    int want = TrailVisible(h);
+    if (!want && g_trailOn) TrailSetOn(0); /* ilk cizim TrailRender icinde acar */
+    if (want == timerOn) return;
+    timerOn = want;
+    if (want) SetTimer(h, 2, 10, NULL);
+    else KillTimer(h, 2);
+}
+
+static void PaintTrailOnly(HWND h) {
+    RECT r = g_rcTrailCanvas;
+    if (!g_memDC || IsRectEmpty(&r) || r.right > g_memW || r.bottom > g_memH) return;
+    TrailRender(g_memDC, r.left, r.top, r.right - r.left, r.bottom - r.top);
+    /* cerceve (ui.c ile ayni renk) */
+    SetDCBrushColor(g_memDC, C_LINE);
+    FrameRect(g_memDC, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+    HDC dc = GetDC(h);
+    BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, g_memDC, r.left, r.top, SRCCOPY);
+    ReleaseDC(h, dc);
 }
 
 /* Kayit ve ekran paneli icin sekmeden bagimsiz dinlenecek turler. */
@@ -109,10 +146,11 @@ void UpdateCaptureExtra(void) {
 static HICON LoadAppIcon(int cx, int cy);
 typedef BOOL(WINAPI *PFN_NotifyIcon)(DWORD, PNOTIFYICONDATAW);
 static PFN_NotifyIcon g_pNotify = NULL;
-static int g_trayOn = 0, g_trayBalloon = 0;
+static int g_trayOn = 0, g_trayBalloon = 0, g_trayOvBalloon = 0;
+static int g_trayTipMode = -1; /* son ipucu: 0 panel, 1 kayit */
 static ULONGLONG g_trayTipTick = 0;
 static UINT g_msgTaskbarCreated = 0;
-enum { TRAY_SHOW = 1, TRAY_STOP = 2 };
+enum { TRAY_SHOW = 1, TRAY_STOP = 2, TRAY_OV_OFF = 3, TRAY_EXIT = 4 };
 
 static void TrayFill(NOTIFYICONDATAW *nd, HWND h) {
     memset(nd, 0, sizeof *nd);
@@ -125,8 +163,12 @@ static void TrayTip(HWND h) {
     NOTIFYICONDATAW nd;
     TrayFill(&nd, h);
     nd.uFlags = NIF_TIP;
-    ULONGLONG s = LogElapsedMs() / 1000;
-    swprintf_s(nd.szTip, 128, Tr(STR_TRAY_TIP_FMT), (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+    if (LogIsOn()) {
+        ULONGLONG s = LogElapsedMs() / 1000;
+        swprintf_s(nd.szTip, 128, Tr(STR_TRAY_TIP_FMT), (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+    } else {
+        wcsncpy_s(nd.szTip, 128, Tr(STR_TRAY_TIP_OV), _TRUNCATE);
+    }
     g_pNotify(NIM_MODIFY, &nd);
 }
 
@@ -154,37 +196,64 @@ static void TrayRemove(HWND h) {
     g_trayOn = 0;
 }
 
-static void TrayBalloon(HWND h) {
+static void TrayBalloon(HWND h, StrId title, StrId text) {
     NOTIFYICONDATAW nd;
     TrayFill(&nd, h);
     nd.uFlags = NIF_INFO;
     nd.dwInfoFlags = NIIF_INFO;
-    wcsncpy_s(nd.szInfoTitle, 64, Tr(STR_TRAY_BALLOON_TITLE), _TRUNCATE);
-    wcsncpy_s(nd.szInfo, 256, Tr(STR_TRAY_BALLOON), _TRUNCATE);
+    wcsncpy_s(nd.szInfoTitle, 64, Tr(title), _TRUNCATE);
+    wcsncpy_s(nd.szInfo, 256, Tr(text), _TRUNCATE);
     g_pNotify(NIM_MODIFY, &nd);
 }
 
+static void RestoreMainWindow(HWND h) {
+    if (!IsWindowVisible(h)) ShowWindow(h, SW_SHOW);
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(h);
+}
+
+/* Simge: kayit surerken veya ekran paneli acikken gorunur (panel acikken pencere
+ * kapatilinca uygulama buraya gizlenir; cikis simgenin menusunden). */
 static void TrayUpdate(HWND h) {
-    int want = LogIsOn();
-    if (want && !g_trayOn) { TrayAdd(h); g_trayTipTick = 0; }
+    int want = LogIsOn() || g_ov.on;
+    if (!want && !IsWindowVisible(h)) RestoreMainWindow(h); /* gizli ve simgesiz kalmasin */
+    if (want && !g_trayOn) { TrayAdd(h); g_trayTipTick = 0; g_trayTipMode = -1; }
     if (!want) { TrayRemove(h); g_trayBalloon = 0; return; }
     if (!g_trayOn) return;
     ULONGLONG now = GetTickCount64();
-    if (now - g_trayTipTick >= 1000) { g_trayTipTick = now; TrayTip(h); }
+    int mode = LogIsOn() ? 1 : 0;
+    if (mode != g_trayTipMode || (mode == 1 && now - g_trayTipTick >= 1000)) {
+        g_trayTipTick = now;
+        g_trayTipMode = mode;
+        TrayTip(h);
+    }
+    if (!LogIsOn()) g_trayBalloon = 0;
     int bg = IsIconic(h) || GetForegroundWindow() != h;
-    if (bg && !g_trayBalloon) { g_trayBalloon = 1; TrayBalloon(h); }
+    if (LogIsOn() && bg && !g_trayBalloon) {
+        g_trayBalloon = 1;
+        TrayBalloon(h, STR_TRAY_BALLOON_TITLE, STR_TRAY_BALLOON);
+    }
 }
 
-static void RestoreMainWindow(HWND h) {
-    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-    SetForegroundWindow(h);
+/* Panel acikken pencere kapatildi: uygulama bildirim alaninda calismaya devam eder. */
+static void HideToTray(HWND h) {
+    TrayUpdate(h); /* simge yoksa simdi ekle */
+    if (!g_trayOn) { DestroyWindow(h); return; } /* simge eklenemedi: gorunmez surec birakma */
+    ShowWindow(h, SW_HIDE);
+    if (!g_trayOvBalloon) {
+        g_trayOvBalloon = 1; /* oturum basina bir kez */
+        TrayBalloon(h, STR_TRAY_OV_BALLOON_TITLE, STR_TRAY_OV_BALLOON);
+    }
 }
 
 static void TrayMenu(HWND h) {
     HMENU m = CreatePopupMenu();
     if (!m) return;
     AppendMenuW(m, MF_STRING, TRAY_SHOW, Tr(STR_TRAY_SHOW));
-    AppendMenuW(m, MF_STRING, TRAY_STOP, Tr(STR_TRAY_STOP));
+    if (g_ov.on) AppendMenuW(m, MF_STRING, TRAY_OV_OFF, Tr(STR_TRAY_OV_OFF));
+    if (LogIsOn()) AppendMenuW(m, MF_STRING, TRAY_STOP, Tr(STR_TRAY_STOP));
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, TRAY_EXIT, Tr(STR_TRAY_EXIT));
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(h); /* menu disari tiklaninca kapansin diye gerekli */
@@ -192,6 +261,11 @@ static void TrayMenu(HWND h) {
     DestroyMenu(m);
     if (cmd == TRAY_SHOW) RestoreMainWindow(h);
     else if (cmd == TRAY_STOP && LogIsOn()) LogToggle();
+    else if (cmd == TRAY_OV_OFF && g_ov.on) {
+        g_ov.on = 0;
+        OverlayApply();
+        TrayUpdate(h); /* pencere gizliyse ve kayit yoksa pencere geri gelir */
+    } else if (cmd == TRAY_EXIT) DestroyWindow(h);
 }
 
 /* Ayarlar sayfasindaki denetimler */
@@ -201,15 +275,37 @@ static void HandleCtl(int id) {
     case CTL_LOG_TOGGLE: LogToggle(); break;
     case CTL_OPEN_FOLDER: OpenOutputDir(); break;
     case CTL_OV_TOGGLE:
-        g_ov.on = !g_ov.on;
-        if (g_ov.on) ShowToast(Tr(STR_TOAST_OV_ON));
+        if (!g_ov.on) {
+            /* fare gosterilecekse Windows 11 arka plan kisitlamasini anlat, onay al */
+            if ((g_ov.mask & CAP_M) && !ThrottleConfirm(g_hwnd)) break;
+            g_ov.on = 1;
+            if (!(GetTickCount64() < g_toastUntil)) ShowToast(Tr(STR_TOAST_OV_ON));
+        } else {
+            g_ov.on = 0;
+        }
         OverlayApply();
+        break;
+    case CTL_THR_OFF:
+        if (ThrottleSetDisabled(1))
+            ShowToast(ThrottleState() == THR_OFF ? Tr(STR_SET_THR_ST_OFF) : Tr(STR_TOAST_THR_PENDING));
+        else
+            ShowToast(Tr(STR_THR_WRITE_FAIL));
+        break;
+    case CTL_THR_ON:
+        if (ThrottleSetDisabled(0))
+            ShowToast(ThrottleState() == THR_ON ? Tr(STR_SET_THR_ST_ON) : Tr(STR_TOAST_THR_RESTORED));
+        else
+            ShowToast(Tr(STR_THR_WRITE_FAIL));
         break;
     case CTL_OV_CORNER0: case CTL_OV_CORNER1: case CTL_OV_CORNER2: case CTL_OV_CORNER3:
         g_ov.corner = id - CTL_OV_CORNER0;
         OverlayApply();
         break;
-    case CTL_OV_MOUSE: g_ov.mask ^= CAP_M; OverlayApply(); break;
+    case CTL_OV_MOUSE:
+        if (!(g_ov.mask & CAP_M) && g_ov.on && !ThrottleConfirm(g_hwnd)) break;
+        g_ov.mask ^= CAP_M;
+        OverlayApply();
+        break;
     case CTL_OV_KB: g_ov.mask ^= CAP_K; OverlayApply(); break;
     case CTL_OV_PAD: g_ov.mask ^= CAP_P; OverlayApply(); break;
     case CTL_OV_BG_CLEAR: g_ov.dimBg = 0; OverlayApply(); break;
@@ -285,6 +381,7 @@ static void ResetStats(void) {
         g_dev[i].lastQpc = g_dev[i].lastReportQpc = 0;
         g_dev[i].jitHead = g_dev[i].jitLen = 0; /* giris is parcacigi da epoch ile temizler */
     }
+    KeyTestReset();
     InterlockedIncrement(&g_statsEpoch);
     LeaveCriticalSection(&g_cs);
 }
@@ -331,13 +428,19 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             RequestDeviceRefresh();
         break;
     case WM_TIMER: {
+        if (w == 2) {
+            if (g_trailOn && TrailVisible(h) && !g_paused) PaintTrailOnly(h);
+            return 0;
+        }
+        SyncTrail(h);
         /* Bos durumda 30 FPS cizmek yerine yalnizca veri degistiginde ciz;
          * yine de UI_IDLE_REPAINT_MS'de bir ciz ki zamana bagli durumlar (aktif / odak) guncellensin. */
         static LONG lastGen = -1;
         LogPump(); /* simge durumunda veya duraklatilmisken de kayit surer */
         TrayUpdate(h);
-        OverlayTick();
-        if (!IsIconic(h) && !g_paused) {
+        /* ekran paneli kendi zamanlayicisiyla yenilenir (overlay.c): ana pencere gizliyken /
+         * simge durumundayken Windows'un bu pencerenin zamanlayicisini seyreltmesinden etkilenmez */
+        if (!IsIconic(h) && IsWindowVisible(h) && !g_paused) {
             LONG gen = g_uiGen;
             if (gen != lastGen || GetTickCount64() - g_lastPaintTick >= UI_IDLE_REPAINT_MS) {
                 lastGen = gen;
@@ -417,7 +520,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (PtInRect(&g_rcCopy, p)) CopyScreenshot(h);
         else if (PtInRect(&g_rcLog, p)) g_settingsOpen = 1; /* kayit gostergesi: ayarlari ac */
         else if (PtInRect(&g_rcExport, p)) ExportNow();
-        else if (PtInRect(&g_rcView, p)) ToggleView();
+        else if (PtInRect(&g_rcKtReset, p)) {
+            EnterCriticalSection(&g_cs);
+            KeyTestReset();
+            LeaveCriticalSection(&g_cs);
+        } else if (PtInRect(&g_rcTrailCanvas, p)) { /* iz tuvali: tiklama baska bir sey yapmaz */ }
+        else if (PtInRect(&g_rcSeg[0], p) || PtInRect(&g_rcSeg[1], p) || PtInRect(&g_rcSeg[2], p)) {
+            int k = PtInRect(&g_rcSeg[0], p) ? 0 : PtInRect(&g_rcSeg[1], p) ? 1 : 2;
+            if (g_tab == 1) g_kbView = k;
+            else g_view = k;
+        }
         else
             for (int i = 0; i < g_nrows; i++)
                 if (PtInRect(&g_rcRows[i], p)) {
@@ -446,8 +558,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (w == 'L') LogToggle();
         else if (w == 'E') ExportNow();
         else if (w == 'J') ToggleView();
+        else if (w == 'T' && g_tab == 0) ToggleTrail();
         InvalidateRect(h, NULL, FALSE);
         return 0;
+    case WM_CLOSE:
+        /* panel acikken kapatma dugmesi / Alt+F4: bildirim alanina gizle, olcum surer */
+        if (g_ov.on) { HideToTray(h); return 0; }
+        break;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)l;
         mm->ptMinTrackSize.x = S(1100);
@@ -456,6 +573,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_DESTROY:
         KillTimer(h, 1);
+        KillTimer(h, 2);
+        TrailSetOn(0);
         SaveSettings(h);
         LogStop();
         TrayRemove(h);
@@ -538,7 +657,12 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show) {
     } else {
         ShowWindow(g_hwnd, show);
     }
-    if (g_ov.on) OverlayApply();
+    if (g_ov.on) {
+        OverlayApply();
+        /* panel kayitli acik geldi: kisitlama hala aciksa hatirlat (onay Ayarlar'dan) */
+        if ((g_ov.mask & CAP_M) && ThrottleLimitsNow())
+            ShowToast(ThrottleState() == THR_PENDING_OFF ? Tr(STR_TOAST_THR_PENDING) : Tr(STR_SET_THR_ST_ON));
+    }
     UpdateWindow(g_hwnd);
 
     MSG msg;

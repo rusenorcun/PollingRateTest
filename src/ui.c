@@ -471,6 +471,21 @@ static void DrawSettingsPage(HDC dc, int x0, int y, int cw, int W, int H) {
     x = CtlBtn(dc, lx, y, Tr(STR_SET_ON), g_ov.on, g_ov.on ? CTL_NONE : CTL_OV_TOGGLE) + S(6);
     CtlBtn(dc, x, y, Tr(STR_SET_OFF), !g_ov.on, g_ov.on ? CTL_OV_TOGGLE : CTL_NONE);
     y += S(40);
+    {
+        /* Windows 11 arka plan fare kisitlamasi (throttle.c): panelin oyun ondeyken dogru olcmesi icin */
+        int ts = ThrottleState();
+        if (ts != THR_NA) {
+            int regOff = (ts == THR_OFF || ts == THR_PENDING_OFF);
+            RowLabel(dc, x0, y, Tr(STR_SET_THR_ROW));
+            x = CtlBtn(dc, lx, y, Tr(STR_SET_THR_OFF_BTN), regOff, regOff ? CTL_NONE : CTL_THR_OFF) + S(6);
+            x = CtlBtn(dc, x, y, Tr(STR_SET_THR_ON_BTN), !regOff, regOff ? CTL_THR_ON : CTL_NONE) + S(14);
+            StrId st = ts == THR_OFF ? STR_SET_THR_ST_OFF : ts == THR_ON ? STR_SET_THR_ST_ON
+                     : ts == THR_PENDING_OFF ? STR_SET_THR_ST_PEND_OFF : STR_SET_THR_ST_PEND_ON;
+            Txt(dc, fSmall, ts == THR_OFF ? C_DIM : C_TEXT, x, y, x0 + cw - x, S(30), Tr(st),
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
+            y += S(40);
+        }
+    }
     RowLabel(dc, x0, y, Tr(STR_SET_OV_CORNER));
     x = lx;
     {
@@ -487,7 +502,7 @@ static void DrawSettingsPage(HDC dc, int x0, int y, int cw, int W, int H) {
     x = CtlBtn(dc, lx, y, Tr(STR_SET_BG_CLEAR), !g_ov.dimBg, CTL_OV_BG_CLEAR) + S(6);
     CtlBtn(dc, x, y, Tr(STR_SET_BG_DIM), g_ov.dimBg, CTL_OV_BG_DIM);
     y += S(44);
-    Txt(dc, fSmall, C_DIM, x0, y, infoW, S(80), Tr(STR_SET_OV_INFO), DT_LEFT | DT_WORDBREAK, 0);
+    Txt(dc, fSmall, C_DIM, x0, y, infoW, S(120), Tr(STR_SET_OV_INFO), DT_LEFT | DT_WORDBREAK, 0);
 
     /* ---- alt bilgi ---- */
     int footerH = S(30), fy = H - footerH;
@@ -531,12 +546,14 @@ void Paint(HDC dc, int W, int H) {
         if (g_dev[i].type == wantType) {
             g_snap[i] = g_dev[i];
             if (isKb) SnapshotKb(i, epoch);
-            else if (g_view) SnapshotJit(i, epoch);
+            else if (g_view == 1) SnapshotJit(i, epoch);
         } else {
             g_snap[i].type = g_dev[i].type;
         }
     }
     const InputDiag dg = g_diag;
+    static KeyTest kt; /* tus testi anlik kopyasi (~11 KB, yalnizca o gorunumde) */
+    if (isKb && g_kbView) kt = g_kt;
     LeaveCriticalSection(&g_cs);
 
     /* bu sekmede listelenecek cihazlar */
@@ -633,7 +650,9 @@ void Paint(HDC dc, int W, int H) {
         SetRectEmpty(&g_rcCopy);
         SetRectEmpty(&g_rcExport);
         SetRectEmpty(&g_rcLog);
-        SetRectEmpty(&g_rcView);
+        for (int k = 0; k < 3; k++) SetRectEmpty(&g_rcSeg[k]);
+        SetRectEmpty(&g_rcTrailCanvas);
+        SetRectEmpty(&g_rcKtReset);
         g_nrows = 0;
         DrawSettingsPage(dc, x0, y, cw, W, H);
         return;
@@ -821,23 +840,49 @@ void Paint(HDC dc, int W, int H) {
     int gy = y, gh = H - y - tableH - footerH - S(48);
     if (gh < S(120)) gh = S(120);
 
-    /* ---- grafik ---- */
-    const int jitView = !isKb && g_view;
-    Txt(dc, fLabel, C_DIM, x0, gy, cw, S(16), isKb ? Tr(STR_G_KB_TITLE) : jitView ? Tr(STR_G_JIT_TITLE) : Tr(STR_G_MOUSE_TITLE),
-        DT_LEFT | DT_SINGLELINE, S(1));
-    if (!isKb) {
-        /* gorunum degistirici (J) */
-        SmallButton(dc, &g_rcView, x0 + cw, gy - S(6), jitView ? Tr(STR_BTN_VIEW_RATE) : Tr(STR_BTN_VIEW_JIT), 0);
-        Txt(dc, fSmall, C_DIM, x0, gy - S(2), g_rcView.left - S(12) - x0, S(18),
-            jitView ? Tr(STR_G_JIT_LEGEND) : Tr(STR_G_MOUSE_LEGEND), DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
-    } else {
-        SetRectEmpty(&g_rcView);
-        Txt(dc, fSmall, C_DIM, x0, gy - S(2), cw, S(18), Tr(STR_G_KB_LEGEND), DT_RIGHT | DT_SINGLELINE, 0);
+    /* ---- grafik: gorunum secici (belirgin sekme grubu) + aciklama ---- */
+    const int view = isKb ? g_kbView : (isPad && g_view == 2) ? 0 : g_view;
+    const int jitView = !isKb && view == 1;
+    const int trailView = !isKb && !isPad && view == 2;
+    const int keyView = isKb && view == 1;
+    {
+        const WCHAR *segs[3];
+        int nSeg;
+        if (isKb) { segs[0] = Tr(STR_SEG_KB_HIST); segs[1] = Tr(STR_SEG_KB_KEYS); nSeg = 2; }
+        else {
+            segs[0] = Tr(STR_SEG_RATE); segs[1] = Tr(STR_SEG_JIT); segs[2] = Tr(STR_SEG_TRAIL);
+            nSeg = isPad ? 2 : 3;
+        }
+        int sx = x0;
+        for (int k = 0; k < 3; k++) {
+            if (k < nSeg) sx = TabButton(dc, &g_rcSeg[k], sx, gy, segs[k], view == k) + S(6);
+            else SetRectEmpty(&g_rcSeg[k]);
+        }
+        const WCHAR *legend = isKb ? (keyView ? Tr(STR_G_KEYS_LEGEND) : Tr(STR_G_KB_LEGEND))
+                            : trailView ? Tr(STR_TRAIL_LEGEND)
+                            : jitView ? Tr(STR_G_JIT_LEGEND) : Tr(STR_G_MOUSE_LEGEND);
+        Txt(dc, fSmall, C_DIM, sx + S(12), gy, x0 + cw - sx - S(12), S(30), legend,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
     }
-    gy += S(22);
-    gh -= S(22);
+    gy += S(40);
+    gh -= S(40);
+    SetRectEmpty(&g_rcTrailCanvas);
+    SetRectEmpty(&g_rcKtReset);
     int axisW = S(48);
     int px = x0 + axisW, pw = cw - axisW, ph = gh;
+    if (trailView || keyView) {
+        /* tam genislik tuval: eksen yok */
+        if (trailView) {
+            SetRect(&g_rcTrailCanvas, x0, gy, x0 + cw, gy + gh);
+            TrailRender(dc, x0, gy, cw, gh);
+        } else {
+            Fill(dc, x0, gy, cw, gh, C_PANEL);
+            KeyTestDraw(dc, &kt, x0, gy, cw, gh, &g_rcKtReset);
+        }
+        Frame(dc, x0, gy, cw, gh, C_LINE);
+        goto graph_done; /* tablo konumu (gy + ph) diger gorunumlerle ayni */
+    }
+
     Fill(dc, px, gy, pw, ph, C_PANEL);
 
     if (isKb) DrawKbHistogram(dc, sd, sd ? g_snapKb[g_sel].iv : NULL, &ks, x0, axisW, px, gy, pw, ph);
@@ -929,6 +974,7 @@ void Paint(HDC dc, int W, int H) {
     }
     } /* fare grafigi */
     Frame(dc, px, gy, pw, ph, C_LINE);
+graph_done:;
 
     /* ---- cihaz tablosu ---- */
     int ty = gy + ph + S(30);
@@ -996,7 +1042,8 @@ void Paint(HDC dc, int W, int H) {
     int fy = H - footerH;
     Fill(dc, 0, fy - S(6), W, 1, C_GRID);
     /* kumanda HID raporlari arka planda da tam hizla gelir; uyari gerekmez */
-    const WCHAR *bgWarn = (GetForegroundWindow() != g_hwnd && !isPad)
+    /* fare: Windows 11 arka plan kisitlamasi kapatildiysa (throttle.c) uyari gerekmez */
+    const WCHAR *bgWarn = (GetForegroundWindow() != g_hwnd && !isPad && (isKb || ThrottleLimitsNow()))
         ? (isKb ? Tr(STR_F_BG_KB) : Tr(STR_F_BG_MOUSE))
         : L"";
     int diagLine = g_diagOn && !isKb;

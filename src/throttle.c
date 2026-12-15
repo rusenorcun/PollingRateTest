@@ -78,9 +78,10 @@ static int RegSaysOff(void) {
 
 static int g_thrCache = -1;
 static ULONGLONG g_thrCacheTick = 0;
+static volatile LONG g_thrLimits = 0;
 
 int ThrottleState(void) {
-    if (!IsWin11()) return THR_NA;
+    if (!IsWin11()) { InterlockedExchange(&g_thrLimits, 0); return THR_NA; }
     ULONGLONG t = GetTickCount64();
     if (g_thrCache >= 0 && t - g_thrCacheTick < 1000) return g_thrCache;
     int off = RegSaysOff();
@@ -91,12 +92,17 @@ int ThrottleState(void) {
     int pending = changed && changed > LogonFileTime() && ((to == 1) == off);
     g_thrCache = pending ? (off ? THR_PENDING_OFF : THR_PENDING_ON) : (off ? THR_OFF : THR_ON);
     g_thrCacheTick = t;
+    InterlockedExchange(&g_thrLimits, (g_thrCache == THR_ON || g_thrCache == THR_PENDING_OFF) ? 1 : 0);
     return g_thrCache;
 }
 
 int ThrottleLimitsNow(void) {
     int s = ThrottleState();
     return s == THR_ON || s == THR_PENDING_OFF;
+}
+
+int ThrottleLimitsCached(void) {
+    return InterlockedCompareExchange(&g_thrLimits, 0, 0) != 0;
 }
 
 int ThrottleSetDisabled(int off) {
@@ -123,6 +129,7 @@ int ThrottleSetDisabled(int off) {
     SettingsSetU64(L"throttle", L"changed", undoPending ? 0 : NowFileTime());
     SettingsSetU64(L"throttle", L"to", off ? 1 : 2);
     g_thrCache = -1;
+    (void)ThrottleState();
     return 1;
 }
 

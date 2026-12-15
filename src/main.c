@@ -51,7 +51,8 @@ JitBuf g_jitBuf[MAXDEV];
 JitBuf g_snapJit[MAXDEV];
 int g_view = 0;
 RECT g_rcCopy, g_rcLog, g_rcExport, g_rcSettings;
-RECT g_rcSeg[3], g_rcTrailCanvas, g_rcKtReset;
+RECT g_rcSeg[3], g_rcTrailCanvas, g_rcKtReset, g_rcOvSizeTrack;
+static int g_dragOvSize = 0;
 int g_kbView = 0;
 int g_settingsOpen = 0;
 Ctl g_ctl[MAXCTL];
@@ -114,7 +115,7 @@ static void SyncTrail(HWND h) {
     if (!want && g_trailOn) TrailSetOn(0); /* ilk cizim TrailRender icinde acar */
     if (want == timerOn) return;
     timerOn = want;
-    if (want) SetTimer(h, 2, 10, NULL);
+    if (want) SetTimer(h, 2, 16, NULL);
     else KillTimer(h, 2);
 }
 
@@ -268,6 +269,21 @@ static void TrayMenu(HWND h) {
     } else if (cmd == TRAY_EXIT) DestroyWindow(h);
 }
 
+static void SetOvSizeFromX(HWND h, int x) {
+    int padX = S(10);
+    int xL = g_rcOvSizeTrack.left + padX, xR = g_rcOvSizeTrack.right - padX;
+    if (xR <= xL) return;
+    double t = (double)(x - xL) / (double)(xR - xL);
+    if (t < 0.0) t = 0.0; else if (t > 1.0) t = 1.0;
+    int sz = (int)floor(t * 3.0 + 0.5);
+    if (sz < 0) sz = 0; else if (sz > 3) sz = 3;
+    if (sz != g_ov.size) {
+        g_ov.size = sz;
+        OverlayApply();
+        InvalidateRect(h, NULL, FALSE);
+    }
+}
+
 /* Ayarlar sayfasindaki denetimler */
 static void HandleCtl(int id) {
     switch (id) {
@@ -310,6 +326,17 @@ static void HandleCtl(int id) {
     case CTL_OV_PAD: g_ov.mask ^= CAP_P; OverlayApply(); break;
     case CTL_OV_BG_CLEAR: g_ov.dimBg = 0; OverlayApply(); break;
     case CTL_OV_BG_DIM: g_ov.dimBg = 1; OverlayApply(); break;
+    default:
+        if (id >= CTL_OV_MON0 && id < CTL_OV_MON0 + OV_MAX_MON) {
+            OvMonitor mons[OV_MAX_MON];
+            int nMon = OverlayListMonitors(mons, OV_MAX_MON);
+            int idx = id - CTL_OV_MON0;
+            if (idx >= 0 && idx < nMon) {
+                wcsncpy_s(g_ov.monitor, 32, mons[idx].dev, _TRUNCATE);
+                OverlayApply();
+            }
+        }
+        break;
     }
 }
 #define UI_IDLE_REPAINT_MS 250 /* veri degismese de en az bu siklikta ciz ("aktif" sonmesi 400 ms) */
@@ -427,6 +454,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE || w == DBT_DEVNODES_CHANGED)
             RequestDeviceRefresh();
         break;
+    case WM_DISPLAYCHANGE:
+        if (g_settingsOpen) InvalidateRect(h, NULL, FALSE);
+        break;
     case WM_TIMER: {
         if (w == 2) {
             if (g_trailOn && TrailVisible(h) && !g_paused) PaintTrailOnly(h);
@@ -459,7 +489,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (l == WM_RBUTTONUP || l == WM_CONTEXTMENU) TrayMenu(h);
         return 0;
     case WM_MOUSEMOVE:
+        if (g_dragOvSize) SetOvSizeFromX(h, (short)LOWORD(l));
         /* 8000 Hz imlec hareketinde DefWindowProcW zincirine dusmeyi onle */
+        return 0;
+    case WM_LBUTTONUP:
+        if (g_dragOvSize) {
+            g_dragOvSize = 0;
+            ReleaseCapture();
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        g_dragOvSize = 0;
         return 0;
     case WM_SETCURSOR:
         if (LOWORD(l) == HTCLIENT && g_arrowCursor) {
@@ -510,8 +550,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 PostThreadMessageW(g_inputTid, WM_APP_TAB, g_tab, 0);
             }
         } else if (g_settingsOpen) {
-            for (int i = 0; i < g_nctl; i++)
-                if (PtInRect(&g_ctl[i].rc, p)) { HandleCtl(g_ctl[i].id); break; }
+            if (PtInRect(&g_rcOvSizeTrack, p)) {
+                g_dragOvSize = 1;
+                SetCapture(h);
+                SetOvSizeFromX(h, p.x);
+            } else {
+                for (int i = 0; i < g_nctl; i++)
+                    if (PtInRect(&g_ctl[i].rc, p)) { HandleCtl(g_ctl[i].id); break; }
+            }
             if (PtInRect(&g_rcPause, p)) InterlockedExchange(&g_paused, !g_paused);
             else if (PtInRect(&g_rcReset, p)) ResetStats();
         } else if (PtInRect(&g_rcPause, p)) InterlockedExchange(&g_paused, !g_paused);
@@ -623,6 +669,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show) {
     UpdateCaptureExtra(); /* panel aciksa ek turler ilk kayitta dinlensin (is parcacigi henuz yok) */
 
     InitDevicesSync();
+    (void)ThrottleState(); /* giris is parcacigi baslamadan once arka plan kisitlama durumunu onbellekle */
     StartDevInfoWorker();
     g_inputThread = CreateThread(NULL, 0, InputThread, NULL, 0, &g_inputTid);
 

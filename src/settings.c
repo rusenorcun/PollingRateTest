@@ -59,6 +59,9 @@ void LoadSettings(SavedPlacement *pl) {
     g_ov.corner = ReadInt(ini, L"overlay", L"corner", 1) & 3;
     g_ov.mask = ReadInt(ini, L"overlay", L"show", CAP_M | CAP_K | CAP_P) & (CAP_M | CAP_K | CAP_P);
     g_ov.dimBg = ReadInt(ini, L"overlay", L"dim", 0) ? 1 : 0;
+    g_ov.size = ReadInt(ini, L"overlay", L"size", 1);
+    if (g_ov.size < 0 || g_ov.size > 3) g_ov.size = 1;
+    GetPrivateProfileStringW(L"overlay", L"monitor", L"", g_ov.monitor, 32, ini);
 
     for (int t = 0; t < NTABS; t++) {
         WCHAR key[16];
@@ -93,6 +96,8 @@ void SaveSettings(HWND h) {
     WriteInt(ini, L"overlay", L"corner", g_ov.corner);
     WriteInt(ini, L"overlay", L"show", g_ov.mask);
     WriteInt(ini, L"overlay", L"dim", g_ov.dimBg);
+    WriteInt(ini, L"overlay", L"size", g_ov.size);
+    WritePrivateProfileStringW(L"overlay", L"monitor", g_ov.monitor, ini);
 
     /* Kilitli cihazlar: aygit yolu (VID/PID ve arayuzu icerir) kaydedilir. Kilit henuz
      * geri yuklenmediyse (cihaz takili degil) bekleyen yol korunur. */

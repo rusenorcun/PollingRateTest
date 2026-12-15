@@ -316,10 +316,14 @@ void TrailRender(HDC dc, int x, int y, int w, int h) {
         if (age < 0) age = 0;
         double f = 0.18 + 0.82 * (1.0 - age); /* en eski noktalar da secilebilir kalsin */
         int px = (int)floor(p->x + ox + 0.5), py = (int)floor(p->y + oy + 0.5);
-        if (havePrev && !p->newStroke) Line(prevX, prevY, px, py, p->jump ? Scale(cJump, f) : Scale(cLine, f));
-        for (int dy = 0; dy < dot; dy++)
-            for (int dx = 0; dx < dot; dx++) Px(px + dx, py + dy, p->jump ? Scale(cJump, f) : Scale(cDot, f));
-        if (p->jump) { Ring(px, py, ringR, Scale(cJump, f)); jumps++; }
+        int samePx = havePrev && !p->newStroke && !p->jump && px == prevX && py == prevY;
+        if (!samePx) {
+            if (havePrev && !p->newStroke) Line(prevX, prevY, px, py, p->jump ? Scale(cJump, f) : Scale(cLine, f));
+            for (int dy = 0; dy < dot; dy++)
+                for (int dx = 0; dx < dot; dx++) Px(px + dx, py + dy, p->jump ? Scale(cJump, f) : Scale(cDot, f));
+            if (p->jump) Ring(px, py, ringR, Scale(cJump, f));
+        }
+        if (p->jump) jumps++;
         if (p->step > maxStep) maxStep = p->step;
         if (!firstQ) firstQ = p->qpc;
         lastQ = p->qpc;

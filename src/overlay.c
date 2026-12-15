@@ -13,12 +13,13 @@
  */
 #include "app.h"
 
-OverlayCfg g_ov = {0, 1, CAP_M | CAP_K | CAP_P, 0};
+OverlayCfg g_ov = {0, 1, CAP_M | CAP_K | CAP_P, 0, 1, L""};
 
 static HWND g_ovWnd = NULL;
 static HFONT g_ovLabelFont = NULL, g_ovValueFont = NULL;
 static WCHAR g_ovLastText[256];
-static int g_ovLastCorner = -1, g_ovLastDim = -1;
+static WCHAR g_ovLastMon[32];
+static int g_ovLastCorner = -1, g_ovLastDim = -1, g_ovLastSize = -1, g_ovFontSize = -1;
 static ULONGLONG g_ovLastTick = 0, g_ovLastTop = 0, g_ovTopBurstUntil = 0;
 static HWINEVENTHOOK g_ovFgHook = NULL;
 #define OV_TIMER_ID 1
@@ -54,6 +55,28 @@ static LRESULT CALLBACK OverlayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+static double OvScale(void) {
+    static const double kSc[4] = {0.80, 1.00, 1.25, 1.55};
+    int s = g_ov.size;
+    if (s < 0) s = 0; else if (s > 3) s = 3;
+    return kSc[s];
+}
+
+static void EnsureFonts(void) {
+    int sz = g_ov.size;
+    if (sz < 0) sz = 0; else if (sz > 3) sz = 3;
+    if (g_ovLabelFont && g_ovValueFont && g_ovFontSize == sz) return;
+    if (g_ovLabelFont) { DeleteObject(g_ovLabelFont); g_ovLabelFont = NULL; }
+    if (g_ovValueFont) { DeleteObject(g_ovValueFont); g_ovValueFont = NULL; }
+    double sc = OvScale();
+    /* gri tonlamali yumusatma: ClearType'in renkli kenarlari saydam zeminde bozuk gorunur */
+    g_ovLabelFont = CreateFontW(-S(12.0 * sc), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    g_ovValueFont = CreateFontW(-S(17.0 * sc), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    g_ovFontSize = sz;
+}
+
 static int EnsureWindow(void) {
     if (g_ovWnd) return 1;
     static int registered = 0;
@@ -69,13 +92,7 @@ static int EnsureWindow(void) {
     g_ovWnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                               L"PRT_Overlay", L"Polling Rate Test overlay", WS_POPUP, 0, 0, 1, 1, NULL, NULL, g_inst, NULL);
     if (!g_ovWnd) return 0;
-    /* gri tonlamali yumusatma: ClearType'in renkli kenarlari saydam zeminde bozuk gorunur */
-    if (!g_ovLabelFont)
-        g_ovLabelFont = CreateFontW(-S(12), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                    CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-    if (!g_ovValueFont)
-        g_ovValueFont = CreateFontW(-S(17), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                    CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    EnsureFonts();
     return 1;
 }
 
@@ -96,6 +113,60 @@ void OverlayDestroy(void) {
     if (g_ovWnd) { DestroyWindow(g_ovWnd); g_ovWnd = NULL; }
     if (g_ovLabelFont) { DeleteObject(g_ovLabelFont); g_ovLabelFont = NULL; }
     if (g_ovValueFont) { DeleteObject(g_ovValueFont); g_ovValueFont = NULL; }
+    g_ovFontSize = -1;
+}
+
+/* ---------------------------------------------------------------- ekranlar */
+typedef struct { OvMonitor *out; int n, max; } MonEnumCtx;
+
+static BOOL CALLBACK MonEnumProc(HMONITOR hm, HDC dc, LPRECT rc, LPARAM lp) {
+    (void)dc; (void)rc;
+    MonEnumCtx *ctx = (MonEnumCtx *)lp;
+    if (ctx->n >= ctx->max) return FALSE;
+    MONITORINFOEXW mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoW(hm, (MONITORINFO *)&mi)) return TRUE;
+    OvMonitor *m = &ctx->out[ctx->n++];
+    wcsncpy_s(m->dev, 32, mi.szDevice, _TRUNCATE);
+    m->rcMon = mi.rcMonitor;
+    m->rcWork = mi.rcWork;
+    m->primary = (mi.dwFlags & MONITORINFOF_PRIMARY) ? 1 : 0;
+    return TRUE;
+}
+
+static int MonBefore(const OvMonitor *a, const OvMonitor *b) {
+    if (a->primary != b->primary) return a->primary > b->primary;
+    if (a->rcMon.left != b->rcMon.left) return a->rcMon.left < b->rcMon.left;
+    if (a->rcMon.top != b->rcMon.top) return a->rcMon.top < b->rcMon.top;
+    return _wcsicmp(a->dev, b->dev) < 0;
+}
+
+int OverlayListMonitors(OvMonitor *out, int maxOut) {
+    if (!out || maxOut <= 0) return 0;
+    MonEnumCtx ctx = {out, 0, maxOut};
+    EnumDisplayMonitors(NULL, NULL, MonEnumProc, (LPARAM)&ctx);
+    for (int i = 1; i < ctx.n; i++) {
+        OvMonitor tmp = out[i];
+        int j = i - 1;
+        while (j >= 0 && MonBefore(&tmp, &out[j])) {
+            out[j + 1] = out[j];
+            j--;
+        }
+        out[j + 1] = tmp;
+    }
+    return ctx.n;
+}
+
+int OverlaySelectedMonitor(const OvMonitor *mons, int n) {
+    if (n <= 0) return 0;
+    if (g_ov.monitor[0]) {
+        for (int i = 0; i < n; i++)
+            if (_wcsicmp(mons[i].dev, g_ov.monitor) == 0) return i;
+    }
+    for (int i = 0; i < n; i++)
+        if (mons[i].primary) return i;
+    return 0;
 }
 
 /* ---------------------------------------------------------------- degerler */
@@ -158,7 +229,9 @@ static int Gather(OvLine *ln) {
 
 /* ---------------------------------------------------------------- cizim */
 static void Render(const OvLine *ln, int n) {
-    const int pad = S(10), lineH = S(24), labelW = S(78), valueW = S(104);
+    EnsureFonts();
+    const double sc = OvScale();
+    const int pad = S(10.0 * sc), lineH = S(24.0 * sc), labelW = S(78.0 * sc), valueW = S(104.0 * sc);
     const int W = pad * 2 + labelW + valueW, H = pad * 2 + lineH * n;
 
     BITMAPINFO bi;
@@ -191,7 +264,7 @@ static void Render(const OvLine *ln, int n) {
         RECT rv = {pad + labelW, y, pad + labelW + valueW, y + lineH};
         SelectObject(mdc, g_ovLabelFont);
         SetTextColor(mdc, RGB(255, 0, 0));
-        SetTextCharacterExtra(mdc, S(1));
+        SetTextCharacterExtra(mdc, S(1.0 * sc) < 1 ? 1 : S(1.0 * sc));
         DrawTextW(mdc, ln[i].label, -1, &rl, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SetTextCharacterExtra(mdc, 0);
         SelectObject(mdc, g_ovValueFont);
@@ -208,7 +281,7 @@ static void Render(const OvLine *ln, int n) {
             BYTE r = px[i * 4 + 2], g = px[i * 4 + 1];
             cov[i] = r > g ? r : g;
         }
-        const int rad = S(1) < 1 ? 1 : S(1);
+        const int rad = S(1.0 * sc) < 1 ? 1 : S(1.0 * sc);
         const BYTE bgA = g_ov.dimBg ? 150 : 0;
         const double lc[3] = {GetBValue(C_DIM), GetGValue(C_DIM), GetRValue(C_DIM)};   /* B, G, R */
         const double vc[3] = {GetBValue(C_TEXT), GetGValue(C_TEXT), GetRValue(C_TEXT)};
@@ -236,12 +309,19 @@ static void Render(const OvLine *ln, int n) {
         free(cov);
     }
 
-    /* konum: birincil ekranin calisma alani, secilen kose */
-    MONITORINFO mi;
-    mi.cbSize = sizeof mi;
-    POINT origin = {0, 0};
-    GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &mi);
-    RECT wa = mi.rcWork;
+    /* konum: secilen ekranin calisma alani, secilen kose */
+    RECT wa;
+    OvMonitor mons[OV_MAX_MON];
+    int nMon = OverlayListMonitors(mons, OV_MAX_MON);
+    if (nMon > 0) {
+        wa = mons[OverlaySelectedMonitor(mons, nMon)].rcWork;
+    } else {
+        MONITORINFO mi;
+        mi.cbSize = sizeof mi;
+        POINT origin = {0, 0};
+        GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &mi);
+        wa = mi.rcWork;
+    }
     int margin = S(16);
     POINT pos;
     pos.x = (g_ov.corner == 1 || g_ov.corner == 3) ? wa.right - W - margin : wa.left + margin;
@@ -267,11 +347,15 @@ static void Refresh(int force) {
         wcscat_s(key, 256, ln[i].value);
         wcscat_s(key, 256, ln[i].live ? L"|1|" : L"|0|");
     }
-    if (force || wcscmp(key, g_ovLastText) != 0 || g_ov.corner != g_ovLastCorner || g_ov.dimBg != g_ovLastDim) {
+    if (force || wcscmp(key, g_ovLastText) != 0 || g_ov.corner != g_ovLastCorner ||
+        g_ov.dimBg != g_ovLastDim || g_ov.size != g_ovLastSize ||
+        _wcsicmp(g_ov.monitor, g_ovLastMon) != 0) {
         Render(ln, n);
         wcscpy_s(g_ovLastText, 256, key);
         g_ovLastCorner = g_ov.corner;
         g_ovLastDim = g_ov.dimBg;
+        g_ovLastSize = g_ov.size;
+        wcsncpy_s(g_ovLastMon, 32, g_ov.monitor, _TRUNCATE);
     }
     if (!IsWindowVisible(g_ovWnd)) ShowWindow(g_ovWnd, SW_SHOWNOACTIVATE);
 }

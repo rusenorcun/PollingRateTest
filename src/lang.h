@@ -105,17 +105,24 @@
     X(STR_SET_OV_STATE, L"Panel", L"Panel") \
     X(STR_SET_ON, L"ON", L"AÇIK") \
     X(STR_SET_OFF, L"OFF", L"KAPALI") \
+    X(STR_SET_OV_MONITOR, L"Screen", L"Ekran") \
+    X(STR_SET_MON_PRIMARY, L"PRIMARY", L"BİRİNCİL") \
     X(STR_SET_OV_CORNER, L"Corner", L"Köşe") \
     X(STR_SET_TL, L"TOP LEFT", L"SOL ÜST") \
     X(STR_SET_TR, L"TOP RIGHT", L"SAĞ ÜST") \
     X(STR_SET_BL, L"BOTTOM LEFT", L"SOL ALT") \
     X(STR_SET_BR, L"BOTTOM RIGHT", L"SAĞ ALT") \
+    X(STR_SET_OV_SIZE, L"Size", L"Boyut") \
+    X(STR_SET_SZ0, L"Small (80%)", L"Küçük (%80)") \
+    X(STR_SET_SZ1, L"Normal (100%)", L"Normal (%100)") \
+    X(STR_SET_SZ2, L"Large (125%)", L"Büyük (%125)") \
+    X(STR_SET_SZ3, L"Extra large (155%)", L"Çok büyük (%155)") \
     X(STR_SET_OV_SHOW, L"Show", L"Göster") \
     X(STR_SET_OV_BG, L"Background", L"Zemin") \
     X(STR_SET_BG_CLEAR, L"TRANSPARENT", L"ŞEFFAF") \
     X(STR_SET_BG_DIM, L"SEMI-TRANSPARENT", L"YARI SAYDAM") \
-    X(STR_SET_OV_INFO, L"A small always-on-top panel on the primary screen; clicks pass through it. Mouse and gamepad show reports per second over the last 0.3 s, the keyboard shows key events per second (its polling rate can only be estimated with the palm test on the KEYBOARD tab). While the panel is on, the selected device types are captured regardless of the tab and also in the background; for the keyboard only the event count is used, keys are never read or stored. Closing the window while the panel is on keeps the app running in the tray. Turn off the Windows limit above to measure the mouse at full rate while a game is in front. The panel stays on top of borderless and most fullscreen games (DirectX 11/12 with fullscreen optimizations); only legacy exclusive fullscreen hides it, the measurement itself keeps running.", \
-                       L"Birincil ekranda her zaman üstte duran küçük bir panel; tıklamaları engellemez. Fare ve kumanda son 0,3 sn'deki saniyelik rapor sayısını, klavye saniyedeki tuş olayını gösterir (klavyenin polling hızı yalnızca KLAVYE sekmesindeki avuç testiyle tahmin edilebilir). Panel açıkken seçilen cihaz türleri sekmeden bağımsız ve arka planda da dinlenir; klavyeden yalnızca olay sayısı alınır, hangi tuşa basıldığı okunmaz ve saklanmaz. Panel açıkken pencereyi kapatmak uygulamayı bildirim alanına küçültür. Oyun öndeyken fareyi tam hızda ölçmek için yukarıdaki Windows sınırını kapatın. Panel kenarlıksız ve çoğu tam ekran oyunun (tam ekran iyileştirmeli DirectX 11/12) üstünde kalır; yalnızca eski özel tam ekran modu paneli gizler, ölçüm yine sürer.") \
+    X(STR_SET_OV_INFO, L"A small always-on-top panel on the selected screen; clicks pass through it. Mouse and gamepad show reports per second over the last 0.3 s, the keyboard shows key events per second (its polling rate can only be estimated with the palm test on the KEYBOARD tab). While the panel is on, the selected device types are captured regardless of the tab and also in the background; for the keyboard only the event count is used, keys are never read or stored. Closing the window while the panel is on keeps the app running in the tray. Turn off the Windows limit above to measure the mouse at full rate while a game is in front. The panel stays on top of borderless and most fullscreen games (DirectX 11/12 with fullscreen optimizations); only legacy exclusive fullscreen hides it, the measurement itself keeps running.", \
+                       L"Seçilen ekranda her zaman üstte duran küçük bir panel; tıklamaları engellemez. Fare ve kumanda son 0,3 sn'deki saniyelik rapor sayısını, klavye saniyedeki tuş olayını gösterir (klavyenin polling hızı yalnızca KLAVYE sekmesindeki avuç testiyle tahmin edilebilir). Panel açıkken seçilen cihaz türleri sekmeden bağımsız ve arka planda da dinlenir; klavyeden yalnızca olay sayısı alınır, hangi tuşa basıldığı okunmaz ve saklanmaz. Panel açıkken pencereyi kapatmak uygulamayı bildirim alanına küçültür. Oyun öndeyken fareyi tam hızda ölçmek için yukarıdaki Windows sınırını kapatın. Panel kenarlıksız ve çoğu tam ekran oyunun (tam ekran iyileştirmeli DirectX 11/12) üstünde kalır; yalnızca eski özel tam ekran modu paneli gizler, ölçüm yine sürer.") \
     X(STR_SET_FOOTER, L"Esc: close  ·  Settings are saved automatically when the app closes", L"Esc: kapat  ·  Ayarlar uygulama kapanırken otomatik kaydedilir") \
     X(STR_OV_KB_FMT, L"%.0f /s", L"%.0f /sn") \
     X(STR_TOAST_LOG_OFF_FMT, L"Recording stopped and saved: %s", L"Kayıt durdu ve kaydedildi: %s") \

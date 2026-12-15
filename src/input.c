@@ -350,7 +350,8 @@ static unsigned long g_pktSeq = 0;     /* surekli artan paket sayaci (bos uyanma
 static int g_dSrcBuf = 0;              /* su an islenen paketler GetRawInputBuffer'dan mi */
 static unsigned char g_cpuKind[256];   /* mantiksal islemci -> 0 bilinmiyor, 1 E-core, 2 P-core */
 
-/* Hibrit islemcilerde (P-core / E-core) cekirdek turunu ogren (Windows 10+, Win7'de atlanir). */
+/* Hibrit islemcilerde (P-core / E-core) cekirdek turunu ogren ve giris is parcacigini
+ * P-core kumesine yonlendir (Windows 10+, Win7'de atlanir). */
 static void InitCpuKinds(void) {
     memset(g_cpuKind, 0, sizeof g_cpuKind);
     HMODULE k = GetModuleHandleW(L"kernel32.dll");
@@ -374,16 +375,48 @@ static void InitCpuKinds(void) {
             off += s->Size;
         }
         if (maxEff > minEff) { /* yalnizca hibrit islemcide anlamli */
+            ULONG pIds[256];
+            ULONG nP = 0;
             for (ULONG off = 0; off + sizeof(DWORD) * 2 <= len;) {
                 PSYSTEM_CPU_SET_INFORMATION s = (PSYSTEM_CPU_SET_INFORMATION)(buf + off);
                 if (s->Size == 0) break;
-                if (s->Type == CpuSetInformation && s->CpuSet.Group == 0)
+                if (s->Type == CpuSetInformation && s->CpuSet.Group == 0) {
+                    int isP = s->CpuSet.EfficiencyClass == maxEff;
                     g_cpuKind[s->CpuSet.LogicalProcessorIndex] = s->CpuSet.EfficiencyClass == minEff ? 1 : 2;
+                    if (isP && nP < 256) pIds[nP++] = s->CpuSet.Id;
+                }
                 off += s->Size;
+            }
+            if (nP > 0) {
+                typedef BOOL(WINAPI * PFN_SetCpu)(HANDLE, const ULONG *, ULONG);
+                PFN_SetCpu pSetCpu = (PFN_SetCpu)GetProcAddress(k, "SetThreadSelectedCpuSets");
+                if (pSetCpu) pSetCpu(GetCurrentThread(), pIds, nP);
             }
         }
     }
     free(buf);
+}
+
+/* MMCSS (Multimedia Class Scheduler Service) ile giris is parcacigini gercek zamanli
+ * oncelik bandina (~26) al: yonetici izni gerektirmez, diger normal/AboveNormal
+ * sureclerin onunde zamanlanir. Win7+ uyumlu, avrt.dll guvenli yuklenir. */
+typedef BOOL(WINAPI * PFN_AvRevert)(HANDLE);
+static PFN_AvRevert g_pAvRevert = NULL;
+
+static HANDLE BoostInputThreadMmcss(void) {
+    HMODULE m = LoadSystemDll(L"avrt.dll");
+    if (!m) return NULL;
+    typedef HANDLE(WINAPI * PFN_AvSet)(LPCWSTR, LPDWORD);
+    typedef BOOL(WINAPI * PFN_AvPrio)(HANDLE, int);
+    PFN_AvSet pSet = (PFN_AvSet)GetProcAddress(m, "AvSetMmThreadCharacteristicsW");
+    PFN_AvPrio pPrio = (PFN_AvPrio)GetProcAddress(m, "AvSetMmThreadPriority");
+    g_pAvRevert = (PFN_AvRevert)GetProcAddress(m, "AvRevertMmThreadCharacteristics");
+    if (!pSet) return NULL;
+    DWORD idx = 0;
+    HANDLE h = pSet(L"Pro Audio", &idx);
+    if (!h) h = pSet(L"Games", &idx);
+    if (h && pPrio) pPrio(h, 2 /* AVRT_PRIORITY_CRITICAL */);
+    return h;
 }
 
 static inline void DiagPacket(const RAWINPUT *ri, long n) {
@@ -631,6 +664,75 @@ static int g_capTab = -1;      /* son WM_APP_TAB */
 static int g_capMask = 0;      /* su an kayitli turler (CAP_*) */
 static int g_capPrecise = 0;   /* su an hassas klavye modunda mi */
 
+/* ---- Windows 11 arka plan 125 Hz fare kisitlamasi icin WH_MOUSE_LL yedek yolu ----
+ * Windows 11, pencere arka plandayken RIDEV_INPUTSINK fare raporlarini ~125 Hz'e (8 ms)
+ * birlestirir (RawMouseThrottleEnabled=0 oturum yeniden acilana kadar etkinlesmez).
+ * Yalnizca arka plandayken, fare dinleniyorken ve Windows kisitlamasi aktifken hafif bir
+ * WH_MOUSE_LL kancasi kurulur; on plana gecilince hemen kaldirilir. Kanca icinde kilit
+ * veya bloklayici cagri yoktur; cihaz kimligi (hDevice) arka plandaki RIM_INPUTSINK
+ * paketlerinden takip edilir. */
+#ifndef LLMHF_LOWER_IL_INJECTED
+#define LLMHF_LOWER_IL_INJECTED 0x00000002
+#endif
+static HHOOK g_bgHook = NULL;
+static int g_bgMouseDev = -1;
+static volatile LONG g_bgHookFailed = 0;
+static volatile LONG g_isFg = 1;
+
+int BgMouseThrottled(void) {
+    if (!ThrottleLimitsCached()) return 0;
+    return InterlockedCompareExchange(&g_bgHookFailed, 0, 0) ? 1 : 0;
+}
+
+static int SelectBgMouseDev(void) {
+    if (g_bgMouseDev >= 0 && g_bgMouseDev < g_ndev) {
+        const Dev *d = &g_dev[g_bgMouseDev];
+        if (d->type == RIM_TYPEMOUSE && !d->removed && !d->isVirtual) return g_bgMouseDev;
+    }
+    int sel = g_selT[0];
+    if (sel >= 0 && sel < g_ndev) {
+        const Dev *d = &g_dev[sel];
+        if (d->type == RIM_TYPEMOUSE && !d->removed && !d->isVirtual) return sel;
+    }
+    for (int i = 0; i < g_ndev; i++) {
+        const Dev *d = &g_dev[i];
+        if (d->type == RIM_TYPEMOUSE && !d->removed && !d->isVirtual) return i;
+    }
+    for (int i = 0; i < g_ndev; i++) {
+        if (g_dev[i].type == RIM_TYPEMOUSE && !g_dev[i].removed) return i;
+    }
+    return -1;
+}
+
+static LRESULT CALLBACK BgMouseHookProc(int code, WPARAM w, LPARAM l) {
+    (void)w;
+    if (code == HC_ACTION && !g_paused && !g_isFg) {
+        const MSLLHOOKSTRUCT *ms = (const MSLLHOOKSTRUCT *)l;
+        if (ms && !(ms->flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED))) {
+            int i = SelectBgMouseDev();
+            if (i >= 0) {
+                AlignWindowOnFirstPacket();
+                g_dev[i].winCount++;
+                JitMark(i, 1);
+                g_pktSeq++;
+                g_dacc.pkts++;
+                g_dacc.viaMsg++;
+            }
+        }
+    }
+    return CallNextHookEx(NULL, code, w, l);
+}
+
+static void SyncBgMouseHook(int want) {
+    if (want && !g_bgHook) {
+        g_bgHook = SetWindowsHookExW(WH_MOUSE_LL, BgMouseHookProc, g_inst, 0);
+        InterlockedExchange(&g_bgHookFailed, g_bgHook ? 0 : 1);
+    } else if (!want && g_bgHook) {
+        UnhookWindowsHookEx(g_bgHook);
+        g_bgHook = NULL;
+    }
+}
+
 static void ApplyCapture(int mask, int precise) {
     if (mask == g_capMask && precise == g_capPrecise) return;
     int removed = g_capMask & ~mask, added = mask & ~g_capMask;
@@ -684,11 +786,22 @@ static void ApplyCapture(int mask, int precise) {
 }
 
 static void UpdateCapture(void) {
-    if (g_capTab < 0) { ApplyCapture(0, 0); return; }
+    if (g_capTab < 0) {
+        SyncBgMouseHook(0);
+        ApplyCapture(0, 0);
+        return;
+    }
     int fg = g_hwnd && GetForegroundWindow() == g_hwnd;
-    if (g_capTab == 1 && fg) { ApplyCapture(CAP_K, 1); return; }
+    InterlockedExchange(&g_isFg, fg ? 1 : 0);
+    if (g_capTab == 1 && fg) {
+        SyncBgMouseHook(0);
+        ApplyCapture(CAP_K, 1);
+        return;
+    }
     int m = (g_capTab == 0) ? CAP_M : (g_capTab == TAB_PAD) ? CAP_P : 0;
-    ApplyCapture(m | (int)g_capExtra, 0);
+    int mask = m | (int)g_capExtra;
+    ApplyCapture(mask, 0);
+    SyncBgMouseHook(!fg && (mask & CAP_M) && !g_paused && ThrottleLimitsCached());
 }
 
 /* Giris is parcacigina yollanan denetim iletileri (pencereye degil, is parcacigina). */
@@ -724,10 +837,25 @@ static inline void ProcessRaw(const RAWINPUT *ri) {
     if (ri->header.dwType == RIM_TYPEKEYBOARD) { ProcessKeyboard(ri); return; }
     if (ri->header.dwType == RIM_TYPEHID) { ProcessPad(ri); return; }
     if (ri->header.dwType != RIM_TYPEMOUSE) return;
+    if (g_bgHook && ri->header.wParam == RIM_INPUTSINK) {
+        /* Arka plan WH_MOUSE_LL kancasi sayimi ve jitter'i ustlendi; kisitlanmis
+         * RIM_INPUTSINK paketi yalnizca aktif fare cihazini belirlemek icin kullanilir. */
+        if (ri->header.hDevice != NULL) {
+            int i = FindOrAddDevFast(ri->header.hDevice, RIM_TYPEMOUSE);
+            if (i >= 0) {
+                g_bgMouseDev = i;
+                if (g_trailOn && !(ri->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
+                    (ri->data.mouse.lLastX | ri->data.mouse.lLastY))
+                    TrailPush(ri->data.mouse.lLastX, ri->data.mouse.lLastY);
+            }
+        }
+        return;
+    }
     DiagPacket(ri, 1);
     if (ri->header.hDevice == NULL) return; /* yazilimsal (SendInput) fare girislerini yok say */
     int i = FindOrAddDevFast(ri->header.hDevice, RIM_TYPEMOUSE);
     if (i >= 0) {
+        g_bgMouseDev = i;
         AlignWindowOnFirstPacket();
         g_dev[i].winCount++;
         JitMark(i, 1);
@@ -832,6 +960,7 @@ DWORD WINAPI InputThread(LPVOID param) {
     (void)param;
     DisableThreadThrottling();
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    HANDLE hAvrt = BoostInputThreadMmcss();
 
     WNDCLASSW wc;
     memset(&wc, 0, sizeof wc);
@@ -925,6 +1054,7 @@ DWORD WINAPI InputThread(LPVOID param) {
                     if (HandleThreadMsg(&msg)) continue;
                     DispatchMessageW(&msg);
                 }
+                if (g_nJitTouched > 0) JitFlush();
                 if (g_kbActive) break;
                 if ((HIWORD(GetQueueStatus(QS_RAWINPUT)) & QS_RAWINPUT) && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
                     if (msg.message == WM_QUIT) goto done;
@@ -954,6 +1084,7 @@ DWORD WINAPI InputThread(LPVOID param) {
 done:
     g_capTab = -1;
     UpdateCapture();
+    if (hAvrt && g_pAvRevert) g_pAvRevert(hAvrt);
     if (buf) VirtualFree(buf, 0, MEM_RELEASE);
     DestroyWindow(hw);
     return 0;

@@ -35,7 +35,7 @@ static void ComputeStatsEx(const Dev *d, Stats *st, int pad) {
      * en az 3 surekli pencere varsa arka plan pencerelerini istatistikten haric tut. */
     const int minCnt = pad ? 1 : 4;
     int onlyFg = 0;
-    if (!pad) {
+    if (!pad && BgMouseThrottled()) {
         int fgSus = 0;
         for (int i = 1; i + 1 < n; i++) {
             if (!w[i].bg && w[i - 1].cnt >= minCnt && w[i].cnt >= minCnt && w[i + 1].cnt >= minCnt && w[i].ms >= 50.0f)

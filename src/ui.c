@@ -461,16 +461,16 @@ static void DrawSettingsPage(HDC dc, int x0, int y, int cw, int W, int H) {
     Txt(dc, fMid, on ? C_TEXT : C_DIM, x, y, x0 + cw - x, S(30), t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
     y += S(42);
     swprintf_s(t, 1024, Tr(STR_SET_LOG_INFO_FMT), dir);
-    Txt(dc, fSmall, C_DIM, x0, y, infoW, S(80), t, DT_LEFT | DT_WORDBREAK, 0);
-    y += S(92);
+    Txt(dc, fSmall, C_DIM, x0, y, infoW, S(70), t, DT_LEFT | DT_WORDBREAK, 0);
+    y += S(76);
 
     /* ---- ekran paneli ---- */
     Section(dc, x0, y, cw, Tr(STR_SET_OV_SECTION));
-    y += S(34);
+    y += S(30);
     RowLabel(dc, x0, y, Tr(STR_SET_OV_STATE));
     x = CtlBtn(dc, lx, y, Tr(STR_SET_ON), g_ov.on, g_ov.on ? CTL_NONE : CTL_OV_TOGGLE) + S(6);
     CtlBtn(dc, x, y, Tr(STR_SET_OFF), !g_ov.on, g_ov.on ? CTL_OV_TOGGLE : CTL_NONE);
-    y += S(40);
+    y += S(34);
     {
         /* Windows 11 arka plan fare kisitlamasi (throttle.c): panelin oyun ondeyken dogru olcmesi icin */
         int ts = ThrottleState();
@@ -479,33 +479,79 @@ static void DrawSettingsPage(HDC dc, int x0, int y, int cw, int W, int H) {
             RowLabel(dc, x0, y, Tr(STR_SET_THR_ROW));
             x = CtlBtn(dc, lx, y, Tr(STR_SET_THR_OFF_BTN), regOff, regOff ? CTL_NONE : CTL_THR_OFF) + S(6);
             x = CtlBtn(dc, x, y, Tr(STR_SET_THR_ON_BTN), !regOff, regOff ? CTL_THR_ON : CTL_NONE) + S(14);
-            StrId st = ts == THR_OFF ? STR_SET_THR_ST_OFF : ts == THR_ON ? STR_SET_THR_ST_ON
-                     : ts == THR_PENDING_OFF ? STR_SET_THR_ST_PEND_OFF : STR_SET_THR_ST_PEND_ON;
-            Txt(dc, fSmall, ts == THR_OFF ? C_DIM : C_TEXT, x, y, x0 + cw - x, S(30), Tr(st),
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
-            y += S(40);
+            y += S(34);
         }
     }
+    RowLabel(dc, x0, y, Tr(STR_SET_OV_MONITOR));
+    x = lx;
+    {
+        OvMonitor mons[OV_MAX_MON];
+        int nMon = OverlayListMonitors(mons, OV_MAX_MON);
+        int selMon = OverlaySelectedMonitor(mons, nMon);
+        for (int i = 0; i < nMon; i++) {
+            int mw = mons[i].rcMon.right - mons[i].rcMon.left;
+            int mh = mons[i].rcMon.bottom - mons[i].rcMon.top;
+            WCHAR ml[64];
+            if (nMon <= 4) {
+                if (mons[i].primary) swprintf_s(ml, 64, L"%d · %d×%d (%s)", i + 1, mw, mh, Tr(STR_SET_MON_PRIMARY));
+                else swprintf_s(ml, 64, L"%d · %d×%d", i + 1, mw, mh);
+            } else {
+                if (mons[i].primary) swprintf_s(ml, 64, L"%d (%s)", i + 1, Tr(STR_SET_MON_PRIMARY));
+                else swprintf_s(ml, 64, L"%d", i + 1);
+            }
+            x = CtlBtn(dc, x, y, ml, i == selMon, CTL_OV_MON0 + i) + S(6);
+        }
+    }
+    y += S(34);
     RowLabel(dc, x0, y, Tr(STR_SET_OV_CORNER));
     x = lx;
     {
         const StrId corners[4] = {STR_SET_TL, STR_SET_TR, STR_SET_BL, STR_SET_BR};
         for (int i = 0; i < 4; i++) x = CtlBtn(dc, x, y, Tr(corners[i]), g_ov.corner == i, CTL_OV_CORNER0 + i) + S(6);
     }
-    y += S(40);
+    y += S(34);
+    RowLabel(dc, x0, y, Tr(STR_SET_OV_SIZE));
+    {
+        /* 4 kademeli kaydirmali boyut secici (tiklama + surukleme, main.c) */
+        const int tw = S(210), th = S(30), padX = S(10);
+        const int sz = (g_ov.size < 0) ? 0 : (g_ov.size > 3) ? 3 : g_ov.size;
+        SetRect(&g_rcOvSizeTrack, lx, y, lx + tw, y + th);
+        int xL = lx + padX, xR = lx + tw - padX, span = xR - xL;
+        int cy = y + th / 2;
+        int trackH = S(2) < 2 ? 2 : S(2);
+        int thumbX = xL + (span * sz + 1) / 3;
+        Fill(dc, xL, cy - trackH / 2, span, trackH, C_LINE);
+        if (thumbX > xL) Fill(dc, xL, cy - trackH / 2, thumbX - xL, trackH, C_TEXT);
+        for (int i = 0; i < 4; i++) {
+            int tx = xL + (span * i + 1) / 3;
+            int tickH = S(8);
+            Fill(dc, tx - S(1), cy - tickH / 2, S(2) < 2 ? 2 : S(2), tickH, i <= sz ? C_TEXT : C_DIM);
+        }
+        int kw = S(12), kh = S(18);
+        Fill(dc, thumbX - kw / 2 - 1, cy - kh / 2 - 1, kw + 2, kh + 2, C_BG);
+        Fill(dc, thumbX - kw / 2, cy - kh / 2, kw, kh, C_TEXT);
+
+        const StrId szLbl[4] = {STR_SET_SZ0, STR_SET_SZ1, STR_SET_SZ2, STR_SET_SZ3};
+        swprintf_s(t, 1024, L"%d / 4  ·  %s", sz + 1, Tr(szLbl[sz]));
+        Txt(dc, fSmall, C_TEXT, lx + tw + S(14), y, x0 + cw - (lx + tw + S(14)), th, t,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0);
+    }
+    y += S(34);
     RowLabel(dc, x0, y, Tr(STR_SET_OV_SHOW));
     x = CtlBtn(dc, lx, y, Tr(STR_TAB_MOUSE), (g_ov.mask & CAP_M) != 0, CTL_OV_MOUSE) + S(6);
     x = CtlBtn(dc, x, y, Tr(STR_TAB_KB), (g_ov.mask & CAP_K) != 0, CTL_OV_KB) + S(6);
     CtlBtn(dc, x, y, Tr(STR_TAB_PAD), (g_ov.mask & CAP_P) != 0, CTL_OV_PAD);
-    y += S(40);
+    y += S(34);
     RowLabel(dc, x0, y, Tr(STR_SET_OV_BG));
     x = CtlBtn(dc, lx, y, Tr(STR_SET_BG_CLEAR), !g_ov.dimBg, CTL_OV_BG_CLEAR) + S(6);
     CtlBtn(dc, x, y, Tr(STR_SET_BG_DIM), g_ov.dimBg, CTL_OV_BG_DIM);
-    y += S(44);
-    Txt(dc, fSmall, C_DIM, x0, y, infoW, S(120), Tr(STR_SET_OV_INFO), DT_LEFT | DT_WORDBREAK, 0);
+    y += S(36);
 
     /* ---- alt bilgi ---- */
     int footerH = S(30), fy = H - footerH;
+    int infoH = fy - S(10) - y;
+    if (infoH > S(20))
+        Txt(dc, fSmall, C_DIM, x0, y, infoW, infoH, Tr(STR_SET_OV_INFO), DT_LEFT | DT_WORDBREAK, 0);
     Fill(dc, 0, fy - S(6), W, 1, C_GRID);
     int toast = GetTickCount64() < g_toastUntil && g_toast[0];
     Txt(dc, fSmall, toast ? C_TEXT : C_FAINT, x0, fy, cw, footerH - S(6), toast ? g_toast : Tr(STR_SET_FOOTER),
@@ -529,6 +575,7 @@ static void GetKbStats(int i, KbStats *out) {
  * ====================================================================== */
 void Paint(HDC dc, int W, int H) {
     g_nctl = 0;
+    SetRectEmpty(&g_rcOvSizeTrack);
     Fill(dc, 0, 0, W, H, C_BG);
     SetBkMode(dc, TRANSPARENT);
 
@@ -1042,8 +1089,8 @@ graph_done:;
     int fy = H - footerH;
     Fill(dc, 0, fy - S(6), W, 1, C_GRID);
     /* kumanda HID raporlari arka planda da tam hizla gelir; uyari gerekmez */
-    /* fare: Windows 11 arka plan kisitlamasi kapatildiysa (throttle.c) uyari gerekmez */
-    const WCHAR *bgWarn = (GetForegroundWindow() != g_hwnd && !isPad && (isKb || ThrottleLimitsNow()))
+    /* fare: Windows 11 arka plan kisitlamasi kapatildiysa veya arka plan kancasi etkinse uyari gerekmez */
+    const WCHAR *bgWarn = (GetForegroundWindow() != g_hwnd && !isPad && (isKb || BgMouseThrottled()))
         ? (isKb ? Tr(STR_F_BG_KB) : Tr(STR_F_BG_MOUSE))
         : L"";
     int diagLine = g_diagOn && !isKb;

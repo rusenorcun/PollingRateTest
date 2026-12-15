@@ -215,11 +215,13 @@ extern RECT g_rcCopy, g_rcLog, g_rcExport, g_rcView, g_rcSettings;
 extern int g_settingsOpen;         /* AYARLAR sayfasi acik mi */
 
 /* ayarlar sayfasindaki tiklanabilir denetimler (ui.c doldurur, main.c isler) */
+#define OV_MAX_MON 8
 enum {
     CTL_NONE = 0, CTL_CLOSE, CTL_LOG_TOGGLE, CTL_OPEN_FOLDER,
     CTL_OV_TOGGLE, CTL_OV_CORNER0, CTL_OV_CORNER1, CTL_OV_CORNER2, CTL_OV_CORNER3,
     CTL_OV_MOUSE, CTL_OV_KB, CTL_OV_PAD, CTL_OV_BG_CLEAR, CTL_OV_BG_DIM,
-    CTL_THR_OFF, CTL_THR_ON
+    CTL_THR_OFF, CTL_THR_ON,
+    CTL_OV_MON0 /* .. CTL_OV_MON0 + OV_MAX_MON - 1 */
 };
 #define MAXCTL 32
 typedef struct { RECT rc; int id; } Ctl;
@@ -228,12 +230,22 @@ extern int g_nctl;
 
 /* ekran paneli ayarlari (overlay.c, settings.ini'de saklanir) */
 typedef struct {
+    WCHAR dev[32];     /* MONITORINFOEXW.szDevice, orn. \\.\DISPLAY1 */
+    RECT  rcMon;       /* tam ekran alani (cozunurluk icin) */
+    RECT  rcWork;      /* calisma alani (gorev cubugu haric) */
+    int   primary;     /* birincil ekran mi */
+} OvMonitor;
+
+typedef struct {
     int on;
     int corner;        /* 0 sol ust, 1 sag ust, 2 sol alt, 3 sag alt */
     int mask;          /* CAP_M | CAP_K | CAP_P: gosterilecek turler */
     int dimBg;         /* 0 tamamen seffaf, 1 yari saydam zemin */
+    int size;          /* 0..3: 4 kademe boyut (0 kucuk, 1 normal, 2 buyuk, 3 cok buyuk) */
+    WCHAR monitor[32]; /* bos = birincil ekran, aksi halde szDevice (orn. \\.\DISPLAY2) */
 } OverlayCfg;
 extern OverlayCfg g_ov;
+extern RECT g_rcOvSizeTrack; /* ayarlar sayfasindaki boyut kaydiricisi alani */
 /* kisa bildirim (alt bilgi satirinda gosterilir) */
 extern WCHAR g_toast[512];
 extern ULONGLONG g_toastUntil;
@@ -267,6 +279,7 @@ void InitDevicesSync(void);
 void StartDevInfoWorker(void);
 void StopDevInfoWorker(void);
 void RequestDeviceRefresh(void);   /* PnP cihaz degisikligi (WM_DEVICECHANGE) */
+int  BgMouseThrottled(void);       /* arka planda fare olcumu su an 125 Hz'e kisitli mi */
 DWORD WINAPI InputThread(LPVOID param);
 
 /* stats.c */
@@ -305,12 +318,15 @@ const WCHAR *LogDir(void);         /* son kayit klasoru (bos olabilir) */
 void OverlayApply(void);           /* g_ov degisti: pencereyi ac / kapat / tasi */
 void OverlayTick(void);            /* arayuz zamanlayicisindan: degerleri yenile */
 void OverlayDestroy(void);
+int  OverlayListMonitors(OvMonitor *out, int maxOut);
+int  OverlaySelectedMonitor(const OvMonitor *mons, int n);
 
 /* throttle.c: Windows 11 arka plan fare kisitlamasi (arka plandaki ham giris dinleyicileri ~125 Hz).
  * HKCU\Control Panel\Mouse\RawMouseThrottleEnabled; Windows oturum acilisinda okur. */
 enum { THR_NA = 0, THR_OFF, THR_ON, THR_PENDING_OFF, THR_PENDING_ON };
 int  ThrottleState(void);          /* THR_*; ~1 sn onbellekli. THR_NA: Windows 10 ve oncesi */
 int  ThrottleLimitsNow(void);      /* su an arka planda fare kisitli mi (THR_ON / THR_PENDING_OFF) */
+int  ThrottleLimitsCached(void);   /* kilitsiz / I/O'suz son deger (giris is parcacigi icin) */
 int  ThrottleSetDisabled(int off); /* 1 = kisitlamayi kapat, 0 = Windows varsayilanina don; basari */
 int  ThrottleConfirm(HWND owner);  /* paneli acarken: bilgilendir + onay. 0 = kullanici vazgecti */
 
